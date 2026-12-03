@@ -55,6 +55,12 @@
  */
 
 import {
+  sendWithProviderFailover,
+  type MessagingProviderFailover,
+} from "./providerFailover";
+export type { MessagingProviderFailover } from "./providerFailover";
+
+import {
   ABS_ATTRS,
   tracerOrNoop,
   type TracerProvider,
@@ -164,7 +170,7 @@ export type MessagingMessage = {
   from?: MessagingEndpoint;
   /** Exactly one portable content representation. */
   content: MessagingContent;
-  /** Ordered provider fallback routes. Consent is evaluated for every route automatically. */
+  /** Ordered transport fallback routes within one provider. Consent is evaluated for every route automatically. */
   fallbacks?: ReadonlyArray<MessagingFallbackRoute>;
   /** ISO-8601 delivery time for providers that support native scheduling. */
   sendAt?: string;
@@ -270,6 +276,11 @@ export type MessagingDeliveryAttempt = {
 };
 
 export type MessagingDispatchResult = DispatchResult & {
+  /** Ordered providers contacted during configured failover. */
+  providerAttempts?: ReadonlyArray<{
+    provider: string;
+    outcome: "declined" | "accepted";
+  }>;
   delivery: {
     actualTransport?: MessagingTransport;
     attempts: ReadonlyArray<MessagingDeliveryAttempt>;
@@ -364,6 +375,8 @@ export type EmailAdapter = {
 };
 
 export type MessagingAdapter = {
+  /** True only for a definitive, route-specific refusal before acceptance. */
+  isFailoverEligible?: (error: unknown) => boolean;
   capabilities?: {
     readiness?: MessagingReadinessCapability;
     scheduling?: MessagingSchedulingCapability;
@@ -413,6 +426,7 @@ export class DispatchPolicyDeniedError extends Error {
 export type DispatcherOptions = {
   email?: EmailAdapter;
   messaging?: MessagingAdapter;
+  messagingFailover?: MessagingProviderFailover;
   push?: PushAdapter;
   /** Ordered authorization policies evaluated before any provider call. */
   policies?: ReadonlyArray<DispatchPolicy>;
@@ -532,6 +546,27 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
   const defaultFromEmail = options.defaultFrom?.email;
   const defaultFromMessaging = options.defaultFrom?.messaging;
 
+  const failover = options.messagingFailover && {
+    ...options.messagingFailover,
+    backups: [...options.messagingFailover.backups],
+  };
+  if (failover) {
+    const names = [
+      options.messaging?.name,
+      ...failover.backups.map((route) => route.adapter.name),
+    ];
+    if (
+      names.includes(undefined) ||
+      !failover.backups.length ||
+      new Set(names).size !== names.length
+    )
+      throw new Error(
+        "messagingFailover requires a primary and distinct backup providers",
+      );
+    if (failover.idempotency && !failover.idempotency.scope.trim())
+      throw new Error("messagingFailover requires a stable idempotency scope");
+  }
+
   const counters: DispatcherMetrics = {
     byChannel: {
       email: { failed: 0, sent: 0 },
@@ -574,6 +609,27 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
       });
   };
 
+  const authorize = async (
+    provider: string,
+    channel: DispatchChannel,
+    message: DispatchPolicyContext["message"],
+  ) => {
+    for (const policy of options.policies ?? []) {
+      const decision = await policy.evaluate({
+        adapter: provider,
+        channel,
+        message,
+      });
+      if (!decision.allowed) {
+        throw new DispatchPolicyDeniedError({
+          code: decision.code,
+          policy: policy.name,
+          reason: decision.reason,
+        });
+      }
+    }
+  };
+
   const dispatch = async <
     M extends EmailMessage | MessagingMessage | PushMessage,
     R extends DispatchResult,
@@ -599,20 +655,7 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
       },
     });
     try {
-      for (const policy of options.policies ?? []) {
-        const decision = await policy.evaluate({
-          adapter: adapter.name,
-          channel,
-          message,
-        });
-        if (!decision.allowed) {
-          throw new DispatchPolicyDeniedError({
-            code: decision.code,
-            policy: policy.name,
-            reason: decision.reason,
-          });
-        }
-      }
+      await authorize(adapter.name, channel, message);
       const result = await runSend(adapter);
       counters.sent += 1;
       counters.byChannel[channel].sent += 1;
@@ -672,13 +715,26 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
       dispatch("push", message, options.push, (adapter) =>
         (adapter as PushAdapter).send(message),
       ),
-    messaging: (message) =>
-      dispatch("messaging", message, options.messaging, (adapter) =>
-        (adapter as MessagingAdapter).send({
-          ...message,
-          from: message.from ?? defaultFromMessaging,
-        }),
-      ),
+    messaging: (message) => {
+      const outgoing = {
+        ...message,
+        from: message.from ?? defaultFromMessaging,
+      };
+      return dispatch(
+        "messaging",
+        failover ? outgoing : message,
+        options.messaging,
+        (adapter) =>
+          failover
+            ? sendWithProviderFailover(
+                adapter as MessagingAdapter,
+                failover,
+                outgoing,
+                (provider) => authorize(provider, "messaging", outgoing),
+              )
+            : (adapter as MessagingAdapter).send(outgoing),
+      );
+    },
   };
 
   // `clock` is unused in the default factory but reserved for future

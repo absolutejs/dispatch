@@ -219,6 +219,24 @@ Returns `MessagingDispatchResult { id?, provider, at, delivery }`. The
 primary/fallback attempts. Throws on adapter
 failure; `onError` fires before re-throw.
 
+### Fail over to another messaging provider
+
+Configure an ordered list of backup adapters when constructing the dispatcher. Each adapter decides which of its own errors proves that the provider declined the send for a route-specific reason. Older adapters can receive fallback sends and stop the chain if they throw.
+
+```ts
+const dispatch = createDispatcher({
+  messaging: twilio,
+  messagingFailover: {
+    backups: [{ adapter: telnyx, when: message => message.to.transport === "sms" }],
+    idempotency: { scope: "transactional", store: sharedOperationStore },
+  },
+});
+```
+
+Dispatch authorizes each provider before contacting it. Timeouts, unknown outcomes and policy denials stop routing. The result identifies the accepting provider and lists the contacted providers in `providerAttempts`. Per-message `fallbacks` still configure transport changes within an adapter.
+
+Keyed sends require a shared `IdempotentOperationStore<MessagingDispatchResult>` from `@absolutejs/reliability`. Use its PostgreSQL store across workers, a stable scope per routing configuration, and each adapter’s normal keyed-send configuration. A repeated key replays the result. An interrupted send that might have reached any provider requires reconciliation before resubmission.
+
 ### Pre-send authorization policies
 
 Policies run in order before the adapter or vendor receives a message and may
