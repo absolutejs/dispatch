@@ -5,6 +5,40 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "Allow adapters to identify definitive provider refusals",
+					"symbols": [
+						"MessagingAdapter"
+					]
+				},
+				{
+					"kind": "changed",
+					"summary": "Clarify that message fallbacks select transports within the provider",
+					"symbols": [
+						"MessagingMessage"
+					]
+				},
+				{
+					"kind": "changed",
+					"summary": "Expose optional provider attempts on messaging receipts",
+					"symbols": [
+						"MessagingDispatchResult"
+					]
+				},
+				{
+					"kind": "changed",
+					"summary": "Support opt-in messaging provider failover",
+					"symbols": [
+						"DispatcherOptions"
+					]
+				}
+			],
+			"date": "2026-12-03",
+			"version": "0.9.2"
+		},
+		{
+			"changes": [
+				{
 					"detail": "dispatch required `@absolutejs/telemetry ^0.2.0`, so an app that also used a package needing telemetry 0.3 (such as `@absolutejs/secrets` 0.9.7) installed two copies. telemetry 0.3.0 only added trace storage; dispatch now accepts any telemetry from 0.2.0 below 0.4.0, like queue, sync, rate-limit and audit-elysia.",
 					"kind": "changed",
 					"summary": "Accepts @absolutejs/telemetry 0.3"
