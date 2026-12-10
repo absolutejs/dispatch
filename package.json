@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/dispatch",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Provider-agnostic outbound dispatcher for email, carrier and rich messaging, and push notifications in the AbsoluteJS ecosystem.",
   "repository": {
     "type": "git",
@@ -40,7 +40,7 @@
   "dependencies": {
     "@absolutejs/manifest": "^0.10.0",
     "@absolutejs/reliability": "^0.1.2",
-    "@absolutejs/telemetry": ">=0.2.0 <0.4.0",
+    "@absolutejs/telemetry": "^0.4.0",
     "typebox": "^1.4.8"
   },
   "peerDependencies": {
