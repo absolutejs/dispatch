@@ -343,14 +343,35 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
         subscriptionId: subscription.id,
       };
     let lastError: unknown;
+    let attempts = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      attempts = attempt;
       try {
         const adapter = await options.adapterFor(subscription);
         const result: DispatchResult = await adapter.send(
           fanoutMessage(message, subscription),
         );
-        if (claimKey && options.claimStore && claim?.disposition === "claimed")
-          await options.claimStore.complete(claimKey, claim.token);
+        if (
+          claimKey &&
+          options.claimStore &&
+          claim?.disposition === "claimed"
+        ) {
+          // The provider accepted this send. A storage failure must never
+          // reach provider retry or token retirement logic.
+          try {
+            await options.claimStore.complete(claimKey, claim.token);
+          } catch (error) {
+            await options.claimStore
+              .fail(claimKey, claim.token, "receipt-write-failed")
+              .catch(() => undefined);
+            return {
+              attempts,
+              error,
+              status: "indeterminate",
+              subscriptionId: subscription.id,
+            };
+          }
+        }
         return {
           attempts: attempt,
           provider: result.provider,
@@ -387,13 +408,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       }
     }
     if (claimKey && options.claimStore && claim?.disposition === "claimed")
-      await options.claimStore.fail(
-        claimKey,
-        claim.token,
-        lastError instanceof Error ? lastError.message : String(lastError),
-      );
+      await options.claimStore.fail(claimKey, claim.token, "push-send-failed");
     return {
-      attempts: maxAttempts,
+      attempts,
       error: lastError,
       status: "failed",
       subscriptionId: subscription.id,

@@ -6,6 +6,26 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Prevent resending accepted pushes after receipt failures and count actual attempts.",
+					"symbols": [
+						"createPushLifecycle"
+					]
+				},
+				{
+					"kind": "added",
+					"summary": "Summarize provider checks and push fanout without identifiers for Doctor.",
+					"symbols": [
+						"inspectDispatchReadiness"
+					]
+				}
+			],
+			"date": "2026-12-17",
+			"version": "0.9.6"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Depends on @absolutejs/telemetry 0.4.0, so an app installs one copy"
 				}
 			],

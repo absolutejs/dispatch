@@ -72,6 +72,8 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
         "@absolutejs/dispatch-aws-end-user-messaging",
         "@absolutejs/dispatch-infobip",
         "@absolutejs/dispatch-sinch",
+        "@absolutejs/dispatch-smsboosting",
+        "@absolutejs/dispatch-whatsapp-cloud",
         "@absolutejs/dispatch-telnyx",
         "@absolutejs/dispatch-twilio",
         "@absolutejs/dispatch-vonage",

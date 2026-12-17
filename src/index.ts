@@ -923,3 +923,4 @@ export const consolePushAdapter = (
 };
 
 export * from "./push";
+export { inspectDispatchReadiness } from "./readiness";
