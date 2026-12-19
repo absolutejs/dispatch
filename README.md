@@ -352,3 +352,7 @@ SaaS that competes with hosted offerings (Resend, Postmark, SendGrid,
 Mailgun, AWS SES managed, Twilio, Vonage, Pushwoosh, OneSignal, FCM
 managed, Knock). You CAN use it as one piece of your own application
 (including your own SaaS). Auto-converts to Apache 2.0 on 2030-05-30.
+
+## Dispatch 0.10 migration
+
+Use Reliability 0.2 for keyed provider failover. Keep scope, tenant and key stable and nonblank. Set `messagingFailover.idempotency.leaseMs` to a positive whole number covering the entire route (default 60000 ms). Custom stores must atomically fence expired tokens, record execution before sending and preserve uncertain outcomes. Reconcile indeterminate sends with the provider before taking further action. Update webhook adapters and migrate the shared inbox before restarting workers.

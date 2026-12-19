@@ -129,3 +129,27 @@ test("denied backup, filtered route and disabled routing never send on backup", 
   ).rejects.toThrow("declined");
   expect(calls).toEqual(["primary", "primary", "primary"]);
 });
+
+test("failover validates the lease before sending and fences late acknowledgements", async () => {
+  const { config, calls } = setup();
+  const keyed = { ...message, idempotencyKey: "late" };
+  const dispatcher = (leaseMs: number) =>
+    createDispatcher({
+      ...config,
+      messagingFailover: {
+        ...config.messagingFailover,
+        idempotency: { ...config.messagingFailover.idempotency, leaseMs },
+      },
+    });
+  await expect(dispatcher(0).messaging(keyed)).rejects.toThrow("leaseMs");
+  expect(calls).toHaveLength(0);
+  const store = config.messagingFailover.idempotency.store;
+  const complete = store.complete;
+  store.complete = (id, token, result) =>
+    complete(id, token, result, Date.now() + 60001);
+  await expect(dispatcher(60000).messaging(keyed)).rejects.toThrow("expired");
+  await expect(dispatcher(60000).messaging(keyed)).rejects.toThrow(
+    "indeterminate",
+  );
+  expect(calls).toEqual(["primary", "backup"]);
+});

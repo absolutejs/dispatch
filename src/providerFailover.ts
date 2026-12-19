@@ -16,6 +16,8 @@ export type MessagingProviderFailover = {
   /** Shared across workers for a logical route. Required for keyed sends. */
   idempotency?: {
     scope: string;
+    /** Total lease for authorization and every provider attempt. */
+    leaseMs?: number;
     store: IdempotentOperationStore<MessagingDispatchResult>;
   };
 };
@@ -70,7 +72,7 @@ export async function sendWithProviderFailover(
       message,
       providers: adapters.map((adapter) => adapter.name),
     }),
-    leaseMs: 60_000,
+    leaseMs: config.leaseMs ?? 60_000,
   });
   if (claim.disposition === "completed") return claim.result;
   if (claim.disposition !== "claimed")

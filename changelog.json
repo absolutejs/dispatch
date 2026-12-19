@@ -5,6 +5,24 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Upgrade stores to Reliability 0.2. Provide a stable scope and size the lease for all attempts. Reconcile indeterminate sends before retrying.",
+						"manual": true
+					},
+					"summary": "Use Reliability 0.2 for keyed provider failover and allow an explicit lease for the whole route.",
+					"symbols": [
+						"MessagingProviderFailover",
+						"createDispatcher"
+					]
+				}
+			],
+			"date": "2026-12-19",
+			"version": "0.10.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Prevent resending accepted pushes after receipt failures and count actual attempts.",
 					"symbols": [
