@@ -44,7 +44,7 @@
     "typebox": "^1.4.8"
   },
   "peerDependencies": {
-    "@absolutejs/audit": ">=0.0.1 <0.3.0"
+    "@absolutejs/audit": ">=0.0.1 <0.4.0"
   },
   "peerDependenciesMeta": {
     "@absolutejs/audit": {
@@ -52,7 +52,7 @@
     }
   },
   "devDependencies": {
-    "@absolutejs/audit": "0.2.5",
+    "@absolutejs/audit": "0.3.0",
     "@absolutejs/changelog": "^0.9.1",
     "@types/bun": "1.3.14",
     "prettier": "3.5.3",

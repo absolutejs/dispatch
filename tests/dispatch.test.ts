@@ -1,3 +1,4 @@
+import {createAudit} from "@absolutejs/audit";
 import { describe, expect, test } from "bun:test";
 import {
   consoleEmailAdapter,
@@ -391,3 +392,11 @@ describe("console adapters", () => {
     expect(parsed.message.subject).toBe("hi");
   });
 });
+
+test('Audit 0.3 rejection is observable without resending a successful email',async()=>{
+const audit=createAudit({sinks:[{append(){throw Error('failed')}}],onError:()=>{}})
+const dispatcher=createDispatcher({audit,email:memoryEmailAdapter()})
+await dispatcher.email({subject:'s',text:'ok',to:'a@example.com'})
+await expect(audit.flush()).rejects.toMatchObject({reason:'drain'})
+expect(dispatcher.metrics().sent).toBe(1)
+})

@@ -595,7 +595,8 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
           }
         : {}),
     };
-    void audit
+    const failed=()=>console.warn("[dispatch] audit emission failed");
+    try{void audit
       .append({
         kind,
         ...(message.tenant !== undefined
@@ -604,9 +605,7 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
         target: operationalTargetOf(channel, message),
         metadata,
       })
-      .catch((auditError) => {
-        console.warn("[dispatch] audit emission failed:", auditError);
-      });
+      .catch(failed);}catch{failed()}
   };
 
   const authorize = async (
