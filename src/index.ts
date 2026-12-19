@@ -59,6 +59,12 @@ import {
   type MessagingProviderFailover,
 } from "./providerFailover";
 export type { MessagingProviderFailover } from "./providerFailover";
+import {
+  recordDispatchFailure,
+  recordDispatchSuccess,
+  startDispatchWait,
+  watchDispatch,
+} from "./healthLog";
 
 import {
   ABS_ATTRS,
@@ -595,18 +601,20 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
           }
         : {}),
     };
-    void audit
-      .append({
+    // Wrapped, so a sink that throws straight away can't turn a message that
+    // was sent into a failure the caller retries.
+    void watchDispatch("audit", "audit", () =>
+      audit.append({
         kind,
         ...(message.tenant !== undefined
           ? { actor: message.tenant }
           : { actor: "system" }),
         target: operationalTargetOf(channel, message),
         metadata,
-      })
-      .catch((auditError) => {
-        console.warn("[dispatch] audit emission failed:", auditError);
-      });
+      }),
+    ).catch((auditError) => {
+      console.warn("[dispatch] audit emission failed:", auditError);
+    });
   };
 
   const authorize = async (
@@ -615,11 +623,9 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
     message: DispatchPolicyContext["message"],
   ) => {
     for (const policy of options.policies ?? []) {
-      const decision = await policy.evaluate({
-        adapter: provider,
-        channel,
-        message,
-      });
+      const decision = await watchDispatch("policies", policy.name, () =>
+        policy.evaluate({ adapter: provider, channel, message }),
+      );
       if (!decision.allowed) {
         throw new DispatchPolicyDeniedError({
           code: decision.code,
@@ -642,7 +648,9 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
     ) => Promise<R>,
   ): Promise<R> => {
     if (adapter === undefined) {
-      throw new DispatchUnsupportedError(channel);
+      const error = new DispatchUnsupportedError(channel);
+      recordDispatchFailure(channel, "none", error);
+      throw error;
     }
     const span = tracer.startSpan(`dispatch.${channel}.send`, {
       attributes: {
@@ -656,7 +664,15 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
     });
     try {
       await authorize(adapter.name, channel, message);
-      const result = await runSend(adapter);
+      const done = startDispatchWait(channel);
+      // An adapter that throws before its first await counts too.
+      const result = await (async () => runSend(adapter))()
+        .catch((error: unknown) => {
+          recordDispatchFailure(channel, adapter.name, error);
+          throw error;
+        })
+        .finally(done);
+      recordDispatchSuccess(channel, adapter.name);
       counters.sent += 1;
       counters.byChannel[channel].sent += 1;
       span.setAttribute("dispatch.provider", result.provider);
@@ -687,7 +703,12 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
         undefined,
         error,
       );
-      onError(error, channel, message);
+      try {
+        onError(error, channel, message);
+      } catch (hookError) {
+        // The caller needs the reason the send failed, not the hook's.
+        console.warn("[dispatch] onError hook failed:", hookError);
+      }
       throw error;
     } finally {
       span.end();
