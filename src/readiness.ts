@@ -58,7 +58,8 @@ export function inspectDispatchReadiness(input: {
         attempts < 0 ||
         (status === "skipped"
           ? attempts !== 0
-          : status !== "indeterminate" && !attempts)
+          : // A send record that can't be read stops a push before its first try.
+            status !== "indeterminate" && status !== "failed" && !attempts)
       )
         throw new Error("Invalid push outcome");
       sample[status]++;

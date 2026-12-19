@@ -1,3 +1,10 @@
+import {
+  recordDispatchFailure,
+  recordDispatchProblem,
+  recordDispatchSuccess,
+  startDispatchWait,
+  watchDispatch,
+} from "./healthLog";
 import type { DispatchResult, PushAdapter, PushMessage } from "./index";
 
 export type PushPlatform = "apns" | "fcm" | "webpush";
@@ -222,6 +229,19 @@ const queryForTarget = (target: PushTarget): PushSubscriptionQuery => {
   return { tenant: target.tenant, userId: target.userId };
 };
 
+const claimStoreOf = (claimStore: PushFanoutClaimStore) => {
+  const watch = <Value>(run: () => Promise<Value>) =>
+    watchDispatch("receipts", "push", run);
+
+  return {
+    claim: (key: string) => watch(() => claimStore.claim(key)),
+    complete: (key: string, token: string) =>
+      watch(() => claimStore.complete(key, token)),
+    fail: (key: string, token: string, reason?: string) =>
+      watch(() => claimStore.fail(key, token, reason)),
+  };
+};
+
 const fanoutMessage = (
   message: Omit<PushMessage, "safeTarget" | "tenant" | "to">,
   subscription: PushSubscription,
@@ -233,6 +253,19 @@ const fanoutMessage = (
 });
 
 export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
+  const store: PushSubscriptionStore = {
+    disable: (input) =>
+      watchDispatch("devices", "write", () => options.store.disable(input)),
+    list: (query) =>
+      watchDispatch("devices", "read", () => options.store.list(query)),
+    remove: (input) =>
+      watchDispatch("devices", "write", () => options.store.remove(input)),
+    upsert: (subscription) =>
+      watchDispatch("devices", "write", () =>
+        options.store.upsert(subscription),
+      ),
+  };
+  const claims = options.claimStore && claimStoreOf(options.claimStore);
   const clock = options.clock ?? Date.now;
   const idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
   const concurrency = options.concurrency ?? 10;
@@ -254,7 +287,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     input: RegisterPushSubscriptionInput,
   ): Promise<PushSubscription> => {
     const now = clock();
-    return options.store.upsert({
+    return store.upsert({
       createdAt: now,
       deviceId: nonEmpty("deviceId", input.deviceId),
       enabled: true,
@@ -279,7 +312,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       : undefined;
     const installationId = suppliedInstallation ?? idGenerator();
     const existing = suppliedInstallation
-      ? await options.store.list({ deviceId: installationId, tenant })
+      ? await store.list({ deviceId: installationId, tenant })
       : [];
     if (
       suppliedInstallation &&
@@ -301,7 +334,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     await Promise.all(
       existing
         .filter((item) => item.id !== subscription.id)
-        .map((item) => options.store.remove({ id: item.id, tenant })),
+        .map((item) => store.remove({ id: item.id, tenant })),
     );
 
     return { installationId, subscription };
@@ -313,14 +346,14 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     const tenant = nonEmpty("tenant", input.tenant);
     const userId = nonEmpty("userId", input.userId);
     const installationId = nonEmpty("installationId", input.installationId);
-    const existing = await options.store.list({
+    const existing = await store.list({
       deviceId: installationId,
       tenant,
     });
     if (existing.some((item) => item.userId !== userId))
       throw new PushInstallationOwnershipError();
     await Promise.all(
-      existing.map((item) => options.store.remove({ id: item.id, tenant })),
+      existing.map((item) => store.remove({ id: item.id, tenant })),
     );
   };
 
@@ -331,10 +364,20 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     const claimKey = message.idempotencyKey
       ? `${subscription.tenant}:${message.idempotencyKey}:${subscription.id}`
       : undefined;
-    const claim =
-      claimKey && options.claimStore
-        ? await options.claimStore.claim(claimKey)
-        : undefined;
+    let claim: PushFanoutClaim | undefined;
+    try {
+      if (claimKey && claims) claim = await claims.claim(claimKey);
+    } catch (error) {
+      // Nothing was sent to this device. The others still get theirs.
+      return {
+        attempts: 0,
+        error,
+        status: "failed",
+        subscriptionId: subscription.id,
+      };
+    }
+    if (claim?.disposition === "indeterminate")
+      recordDispatchProblem("receipts", "push", "error");
     if (claim && claim.disposition !== "claimed")
       return {
         attempts: 0,
@@ -344,24 +387,26 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       };
     let lastError: unknown;
     let attempts = 0;
+    let provider: string = subscription.platform;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       attempts = attempt;
       try {
-        const adapter = await options.adapterFor(subscription);
-        const result: DispatchResult = await adapter.send(
-          fanoutMessage(message, subscription),
-        );
-        if (
-          claimKey &&
-          options.claimStore &&
-          claim?.disposition === "claimed"
-        ) {
+        const done = startDispatchWait("push");
+        const result: DispatchResult = await (async () => {
+          const adapter = await options.adapterFor(subscription);
+          provider = adapter.name;
+
+          return adapter.send(fanoutMessage(message, subscription));
+        })().finally(done);
+        recordDispatchSuccess("push", provider);
+        recordDispatchSuccess("tokens", subscription.platform);
+        if (claimKey && claims && claim?.disposition === "claimed") {
           // The provider accepted this send. A storage failure must never
           // reach provider retry or token retirement logic.
           try {
-            await options.claimStore.complete(claimKey, claim.token);
+            await claims.complete(claimKey, claim.token);
           } catch (error) {
-            await options.claimStore
+            await claims
               .fail(claimKey, claim.token, "receipt-write-failed")
               .catch(() => undefined);
             return {
@@ -382,17 +427,18 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       } catch (error) {
         lastError = error;
         if (invalidToken(error, subscription.platform)) {
-          await options.store.disable({
-            id: subscription.id,
-            reason: codeOf(error) ?? "invalid-token",
-            tenant: subscription.tenant,
-          });
-          if (
-            claimKey &&
-            options.claimStore &&
-            claim?.disposition === "claimed"
-          )
-            await options.claimStore.complete(claimKey, claim.token);
+          recordDispatchProblem("tokens", subscription.platform, "refused");
+          // The device is gone either way. One that couldn't be switched off
+          // is refused again next time, and switched off then.
+          await store
+            .disable({
+              id: subscription.id,
+              reason: codeOf(error) ?? "invalid-token",
+              tenant: subscription.tenant,
+            })
+            .catch(() => undefined);
+          if (claimKey && claims && claim?.disposition === "claimed")
+            await claims.complete(claimKey, claim.token).catch(() => undefined);
           return {
             attempts: attempt,
             error,
@@ -407,8 +453,11 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
         break;
       }
     }
-    if (claimKey && options.claimStore && claim?.disposition === "claimed")
-      await options.claimStore.fail(claimKey, claim.token, "push-send-failed");
+    recordDispatchFailure("push", provider, lastError);
+    if (claimKey && claims && claim?.disposition === "claimed")
+      await claims
+        .fail(claimKey, claim.token, "push-send-failed")
+        .catch(() => undefined);
     return {
       attempts,
       error: lastError,
@@ -421,9 +470,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     target: PushTarget,
     message: Omit<PushMessage, "safeTarget" | "tenant" | "to">,
   ): Promise<PushFanoutResult> => {
-    const subscriptions = (
-      await options.store.list(queryForTarget(target))
-    ).filter((subscription) => subscription.enabled);
+    const subscriptions = (await store.list(queryForTarget(target))).filter(
+      (subscription) => subscription.enabled,
+    );
     const outcomes: PushFanoutOutcome[] = [];
     let cursor = 0;
     const worker = async () => {
@@ -453,8 +502,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
   return {
     register,
     registerInstallation,
-    remove: (input: { id: string; tenant: string }) =>
-      options.store.remove(input),
+    remove: (input: { id: string; tenant: string }) => store.remove(input),
     removeInstallation,
     send,
   };
