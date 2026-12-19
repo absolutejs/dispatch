@@ -305,7 +305,7 @@ every send emits a `dispatch.<channel>.<outcome>` event:
 - `metadata`: `{ channel, provider, messageId?, error? }`
 
 Audit emission is fire-and-forget — if your audit sink fails, the
-dispatch still succeeds. Audit failures are logged to `console.warn`.
+dispatch still succeeds. Failed audit observations count toward dispatch_audit and emit a generic warning. With Audit 0.3 await audit.close() at shutdown and handle the drain failure separately. Never repeat a confirmed send to repair its audit record. For durable evidence stage an intent through the Audit outbox in your transaction.
 
 The audit dep is **optional** — `@absolutejs/audit` is a peer-dep with
 `peerDependenciesMeta.optional: true`, so consumers without it

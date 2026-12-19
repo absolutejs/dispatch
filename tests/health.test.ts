@@ -1,3 +1,4 @@
+import { createHealthChecker } from "@absolutejs/health";
 import {
   afterAll,
   beforeAll,
@@ -384,4 +385,10 @@ test("failure kinds", () => {
   expect(kind("x", { $metadata: { httpStatusCode: 429 } })).toBe("busy");
   expect(kind("The operation timed out.")).toBe("timeout");
   expect(kind("odd")).toBe("error");
+});
+
+test("health accepts the complete Dispatch suite", () => {
+  const checks = createDispatchHealthChecks();
+  const checker = createHealthChecker({ checks });
+  expect(checker.names()).toEqual(checks.map((c) => c.name));
 });

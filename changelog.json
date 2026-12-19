@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Accept Audit 0.3 and Health 0.7, preserve Dispatch health observations and keep failed audit details out of console warnings.",
+					"symbols": [
+						"createDispatcher"
+					]
+				}
+			],
+			"date": "2026-12-19",
+			"version": "0.10.2"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "`@absolutejs/dispatch/health`: described health checks for `@absolutejs/health`, covering email, messages and push per provider, failover, push devices and tokens, send records, policies and audit. `recordMessagingDelivery` adds messages that were accepted and never delivered.",
 					"symbols": [
