@@ -2,6 +2,12 @@ import {
   fingerprintPayload,
   type IdempotentOperationStore,
 } from "@absolutejs/reliability";
+import {
+  recordDispatchFailure,
+  recordDispatchProblem,
+  recordDispatchSuccess,
+  watchDispatch,
+} from "./healthLog";
 import type {
   MessagingAdapter,
   MessagingDispatchResult,
@@ -49,9 +55,11 @@ export async function sendWithProviderFailover(
           !adapter.isFailoverEligible?.(error)
         )
           throw error;
+        if (index === 0) recordDispatchFailure("primary", adapter.name, error);
         attempts.push({ provider: adapter.name, outcome: "declined" });
         continue;
       }
+      if (index === 0) recordDispatchSuccess("primary", adapter.name);
       attempts.push({ provider: adapter.name, outcome: "accepted" });
       return { ...result, providerAttempts: attempts };
     }
@@ -61,26 +69,36 @@ export async function sendWithProviderFailover(
   const config = options.idempotency;
   if (!config)
     throw new Error("keyed provider failover requires an idempotency store");
-  const claim = await config.store.begin({
-    scope: {
-      namespace: "dispatch.provider-failover",
-      account: config.scope,
-      tenant: message.tenant,
-      key: message.idempotencyKey,
-    },
-    fingerprint: await fingerprintPayload({
-      message,
-      providers: adapters.map((adapter) => adapter.name),
-    }),
-    leaseMs: config.leaseMs ?? 60_000,
+  const { idempotencyKey } = message;
+  const fingerprint = await fingerprintPayload({
+    message,
+    providers: adapters.map((adapter) => adapter.name),
   });
+  const claim = await watchDispatch("receipts", "failover", () =>
+    config.store.begin({
+      scope: {
+        namespace: "dispatch.provider-failover",
+        account: config.scope,
+        tenant: message.tenant,
+        key: idempotencyKey,
+      },
+      fingerprint,
+      leaseMs: config.leaseMs ?? 60_000,
+    }),
+  );
   if (claim.disposition === "completed") return claim.result;
+  if (claim.disposition === "indeterminate")
+    recordDispatchProblem("receipts", "failover", "error");
   if (claim.disposition !== "claimed")
     throw new Error("provider failover operation is " + claim.disposition);
-  await config.store.markExecuting(claim.operationId, claim.token);
+  await watchDispatch("receipts", "failover", () =>
+    config.store.markExecuting(claim.operationId, claim.token),
+  );
   try {
     const result = await run();
-    await config.store.complete(claim.operationId, claim.token, result);
+    await watchDispatch("receipts", "failover", () =>
+      config.store.complete(claim.operationId, claim.token, result),
+    );
     return result;
   } catch (error) {
     await config.store

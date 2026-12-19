@@ -311,6 +311,54 @@ The audit dep is **optional** — `@absolutejs/audit` is a peer-dep with
 `peerDependenciesMeta.optional: true`, so consumers without it
 installed just pass `audit: undefined`.
 
+## Health checks
+
+`@absolutejs/dispatch/health` gives a status page its checks, for
+[`@absolutejs/health`](https://github.com/absolutejs/health):
+
+```ts
+import { createHealthChecker } from "@absolutejs/health";
+import { createDispatchHealthChecks } from "@absolutejs/dispatch/health";
+
+const checker = createHealthChecker({
+  checks: createDispatchHealthChecks({ group: "Messages" }),
+});
+```
+
+| Check | Audience | Warns | Fails |
+| --- | --- | --- | --- |
+| `dispatch_email`, `dispatch_messaging`, `dispatch_push` | public | 1% of a provider's sends failed, or one hasn't answered for a minute | 3 in a row or half of them; at once for a refused key, a used-up allowance, an unapproved sender or no provider |
+| `dispatch_delivery` | public | 20% of accepted messages never arrived, in the last hour | half of them |
+| `dispatch_failover` | team | the main provider turned messages away and a backup sent them | 3 in a row |
+| `dispatch_push_devices` | team | the subscription store failed | 3 in a row |
+| `dispatch_push_tokens` | team | half of the devices were refused and switched off, in the last hour | 90% |
+| `dispatch_receipts` | team | the claim or idempotency store failed, or a send can't be confirmed | 3 in a row |
+| `dispatch_policies` | team | a policy threw (a policy that says no never counts) | 3 in a row |
+| `dispatch_audit` | team | the audit sink failed | 3 in a row |
+
+Sends record as they run. `dispatch_delivery` needs one line in the handler for
+your provider's events:
+
+```ts
+import { recordMessagingDelivery } from "@absolutejs/dispatch/health";
+
+const onEvent = (event: MessagingEvent) => {
+  recordMessagingDelivery(event);
+  // ...
+};
+```
+
+Quiet is never broken. One person's wrong address, opt-out or removed app never
+counts. Content a provider rejects (other 4xx answers) only warns, after 6 in a
+row. Shares need at least 5 sends, or 20 messages or devices. Messages never
+hold recipients, content or error text.
+
+Options: `windowMs` (5 min), `failAfter` (3), `warnShare`
+(`{ sends: 0.01, delivery: 0.2 }`), `stuckAfterMs` (1 min), `graceMs` (2 min
+after start, while a failing check passes with `observed.wouldBe`), `exclude`
+and `describe`. The log is per process: each instance reports what it saw
+itself.
+
 ## Bundled adapters
 
 These ship in core for tests + dev. Production deployments use the
