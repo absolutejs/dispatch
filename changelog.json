@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "Upgrade the shared tracing dependency to Telemetry 0.5 and verify the tracing integration."
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.10.3"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Accept Audit 0.3 and Health 0.7, preserve Dispatch health observations and keep failed audit details out of console warnings.",
 					"symbols": [
