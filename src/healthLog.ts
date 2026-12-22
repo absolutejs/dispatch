@@ -142,11 +142,36 @@ const SENDER =
   /Twilio error (?:21606|21659|21660|21703|30034)\b|ErrorCode (?:400|412)\b|(?:domain|sender|from address|identity)\b[^.]{0,40}\b(?:not verified|isn't verified|unverified|not (?:been )?approved|pending approval)|only send testing emails|no `?from`? address|MessageRejected/iu;
 const BUSY = /rate.?limit|too many requests|TooManyRequests|QUOTA_EXCEEDED/iu;
 
+const FAILURE_KINDS: ReadonlySet<string> = new Set<DispatchFailureKind>([
+  "credentials",
+  "allowance",
+  "sender",
+  "not-configured",
+  "busy",
+  "timeout",
+  "down",
+  "refused",
+  "error",
+]);
+
+const isFailureKind = (value: unknown): value is DispatchFailureKind =>
+  typeof value === "string" && FAILURE_KINDS.has(value);
+
+/** What an adapter may put on an error it throws, as `dispatchFailure`, when it
+ *  knows its provider's codes better than the text matching below: one of the
+ *  failure kinds, or "person" for one person's address, number or device. A
+ *  plain property, so an adapter needs nothing new from this package and
+ *  older versions simply ignore it. */
+export type DispatchFailureHint = DispatchFailureKind | "person";
+
 /** What a failure means, or null when it is one person's address or device, or
  *  a send the app itself refused. */
 export const dispatchFailureKind = (
   error: unknown,
 ): DispatchFailureKind | null => {
+  const hint = read(error, "dispatchFailure");
+  if (hint === "person") return null;
+  if (isFailureKind(hint)) return hint;
   const status = Number(
     read(error, "status") ??
       read(error, "statusCode") ??

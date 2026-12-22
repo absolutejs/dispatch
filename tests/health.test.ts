@@ -371,6 +371,19 @@ describe("push", () => {
 test("failure kinds", () => {
   const kind = (message: string, extra: object = {}) =>
     dispatchFailureKind(Object.assign(new Error(message), extra));
+  expect(
+    kind("Invalid To", { dispatchFailure: "person", status: 422 }),
+  ).toBeNull();
+  expect(
+    kind("Not allowed", { dispatchFailure: "allowance", status: 422 }),
+  ).toBe("allowance");
+  expect(kind("Bad token", { dispatchFailure: "credentials" })).toBe(
+    "credentials",
+  );
+  // Anything else on the property is ignored and the usual matching decides.
+  expect(kind("upstream", { dispatchFailure: "nonsense", status: 503 })).toBe(
+    "down",
+  );
   expect(kind("Twilio error 21610: unsubscribed recipient")).toBeNull();
   expect(kind("Twilio error 30034: unregistered number")).toBe("sender");
   expect(kind("You can only send testing emails to your own")).toBe("sender");

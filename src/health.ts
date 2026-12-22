@@ -29,6 +29,7 @@ import {
 export {
   clearDispatchHealthLog,
   recordMessagingDelivery,
+  type DispatchFailureHint,
   type DispatchHealthEvent,
 } from "./healthLog";
 

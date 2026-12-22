@@ -353,6 +353,14 @@ counts. Content a provider rejects (other 4xx answers) only warns, after 6 in a
 row. Shares need at least 5 sends, or 20 messages or devices. Messages never
 hold recipients, content or error text.
 
+A failure's meaning comes from the provider's answer: its status and the codes
+in its text. An adapter that knows its provider's codes better can say so: set
+`dispatchFailure` on the error it throws to `"person"` (one person's address,
+number or device) or to a failure kind (`credentials`, `allowance`, `sender`,
+`not-configured`, `busy`, `timeout`, `down`, `refused`, `error`), and the check
+takes it at its word. It is a plain property (typed `DispatchFailureHint`), so
+an adapter needs nothing new from this package and older versions ignore it.
+
 Options: `windowMs` (5 min), `failAfter` (3), `warnShare`
 (`{ sends: 0.01, delivery: 0.2 }`), `stuckAfterMs` (1 min), `graceMs` (2 min
 after start, while a failing check passes with `observed.wouldBe`), `exclude`
