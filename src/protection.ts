@@ -105,12 +105,13 @@ export function createPostgresDispatchLedger(
     },
   };
 }
-const permits = new WeakMap<object, string>();
+const permits = new WeakMap<object, DispatchAttempt>();
 /** Vendor adapters must consume the exact object synchronously before any I/O. */
 export function consumeDispatchPermit(message: object, provider: string) {
   const allowed = permits.get(message);
   permits.delete(message);
-  requireValid(valid(provider) && allowed === provider);
+  requireValid(valid(provider) && allowed?.provider === provider);
+  return structuredClone(allowed);
 }
 export async function claimed(
   p: DispatchProtection,
@@ -217,7 +218,7 @@ export async function submit(
             grant.expiresAt > Date.now(),
         );
         const payload = structuredClone(outgoing);
-        permits.set(payload, provider);
+        permits.set(payload, attempt);
         let result: DispatchResult;
         try {
           const sent = adapter.send(payload as never);

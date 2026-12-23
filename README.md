@@ -446,3 +446,41 @@ managed, Knock). You CAN use it as one piece of your own application
 ## Historical 0.10 migration (superseded)
 
 Use Reliability 0.2 for keyed provider failover. Keep scope, tenant and key stable and nonblank. Set `messagingFailover.idempotency.leaseMs` to a positive whole number covering the entire route (default 60000 ms). Custom stores must atomically fence expired tokens, record execution before sending and preserve uncertain outcomes. Reconcile indeterminate sends with the provider before taking further action. Update webhook adapters and migrate the shared inbox before restarting workers.
+
+## Managed inbound events in 0.11.1
+
+Apply DISPATCH_INBOX_SCHEMA_SQL in a new migration. Stop old intake and
+workers together. Quarantine old rows, including ambiguous starts. Use the
+Twilio importer only with independent pending evidence. Reconcile older
+successful events and reject replay of pre-cutover traffic at authorization.
+Use a separate database role for these tables. Back up the codec keys.
+
+~~~ts
+const managed = createPostgresDispatchInbox({
+  scope: { provider, tenant, account, stream },
+  runner, codec, authorize, verifyReview,
+})
+~~~
+
+Supply an authenticated encryption codec that binds each object to the
+provided binding and retains older keys for reads. Set a trusted fixed scope
+per endpoint and worker. Bind accounts to verified provider credentials.
+Authorize each admission, execution, inspection and review against current
+host permissions. Admission receives the normalized event. Worker admission
+can also run without an event. Only pass verified envelopes to admit.
+Never expose this trusted backend API directly to network callers.
+
+Intake commits the complete batch before optional inline execution. Workers
+use the same Reliability start marker. A handler or completion failure
+leaves protected work for pending() and resolve(). Review requires evidence
+of a stopped worker and the exact outcome including all consent mutations.
+Confirm with original evidence or require verified no effect before allowing
+a new execution. Keep grant and review evidence outside message bodies.
+Use opaque actor and evidence references. Completion deletes protected
+content atomically and preserves the replay fingerprint. Keep the dedicated
+tables out of generic inbox sweeping jobs.
+
+Apply DISPATCH_CAPTURE_SQL for createPostgresDispatchCapture(runner, codec).
+Keep this protected mapping for as long as provider lookup or recovery is
+possible. Use a distinct provider account scope. Persist the original grant
+and request for reviewed lookup. No response ID means no automated recovery.
