@@ -1,3 +1,5 @@
+export * from "./preferences";
+export { recheckDispatchPermit } from "./protection";
 import { modeOf, submit, type DispatchMode } from "./protection";
 export {
   consumeDispatchPermit,
@@ -647,7 +649,7 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
           message: structuredClone(message),
         }),
       );
-      if (!decision.allowed) {
+      if (decision.allowed !== true) {
         throw new DispatchPolicyDeniedError({
           code: decision.code,
           policy: policy.name,
@@ -694,7 +696,7 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
               route.when(structuredClone(message as MessagingMessage))
             )
               routes.push(route.adapter);
-        await authorize(adapter.name, channel, message);
+
         return (
           await submit(protection!, channel, message, routes, (name) =>
             authorize(name, channel, message),

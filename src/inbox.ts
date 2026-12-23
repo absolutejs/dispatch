@@ -91,6 +91,11 @@ export type DispatchCodec = {
   open(binding: string, sealed: string): Promise<string>;
 };
 export function createPostgresDispatchInbox(options: {
+  recordStop?: (input: {
+    scope: DispatchScope;
+    eventId: string;
+    event: unknown;
+  }) => Promise<boolean>;
   scope: DispatchScope;
   runner: TransactionRunner;
   codec: DispatchCodec;
@@ -230,6 +235,22 @@ export function createPostgresDispatchInbox(options: {
             (transition && text(e.order.key) && text(e.order.status))),
       );
       await allow("admit", e.value);
+      const event = e.value as {
+        kind?: string;
+        action?: string;
+        optOutType?: string;
+      };
+      if (
+        event?.kind === "consent" &&
+        (event.action === "revoke" || event.optOutType === "STOP")
+      )
+        valid(
+          (await options.recordStop?.({
+            scope,
+            eventId: e.id,
+            event: structuredClone(event),
+          })) === true,
+        );
       const eventId = digest(e.id),
         payload = {
           fingerprint: fingerprint(e),

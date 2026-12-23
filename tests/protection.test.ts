@@ -89,6 +89,7 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         cutover: "new",
         ledger,
         authorize: async () => allowed,
+        preferences: { verify: async () => true },
         retriesDisabled: async () => true,
         approve: async ({ tenant, account, businessKey, fingerprint }) => ({
           tenant,
@@ -207,6 +208,23 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
           mail.email({ ...input, idempotencyKey: "new:lost" }),
         ).rejects.toThrow();
       expect(sent).toBe(2);
+      evidence = true;
+      let blocked = true;
+      protection.preferences.verify = async (r) =>
+        r.recipients.every(
+          (x) => !blocked || x.destination !== "private@example.invalid",
+        );
+      const group = {
+        ...input,
+        bcc: "private@example.invalid",
+        idempotencyKey: "new:blocked",
+      };
+      await expect(mail.email(group)).rejects.toThrow();
+      blocked = false;
+      await expect(mail.email(group)).rejects.toThrow();
+      expect(sent).toBe(2);
+      await mail.email({ ...group, idempotencyKey: "new:approved" });
+      expect(sent).toBe(3);
     } finally {
       await db.close();
     }
@@ -223,6 +241,7 @@ test("only a trusted refusal can switch routes and every route needs fresh permi
     ledger: { durable: true, execute: async (_, run) => run("mock") },
     authorize: async (a) =>
       !("provider" in a) || a.provider !== "backup" || allow,
+    preferences: { verify: async () => true },
     retriesDisabled: async () => true,
     approve: async ({ tenant, account, businessKey, fingerprint }) => ({
       tenant,

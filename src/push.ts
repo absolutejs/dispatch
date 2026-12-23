@@ -1,3 +1,4 @@
+import { DispatchSuppressedError } from "./preferences";
 import { type NativeRegistration } from "./native";
 import {
   modeOf,
@@ -136,6 +137,7 @@ export type PushFanoutOutcome = {
   provider?: string;
   providerMessageId?: string;
   status:
+    | "suppressed"
     | "accepted"
     | "delivered"
     | "failed"
@@ -149,6 +151,7 @@ export type PushFanoutOutcome = {
 export type PushFanoutResult = {
   accepted: number;
   delivered: number;
+  suppressed: number;
   failed: number;
   indeterminate: number;
   outcomes: ReadonlyArray<PushFanoutOutcome>;
@@ -158,6 +161,7 @@ export type PushFanoutResult = {
 };
 
 export type CreatePushLifecycleOptions = DispatchMode & {
+  policies?: ReadonlyArray<import("./index").DispatchPolicy>;
   adapterFor: (
     subscription: PushSubscription,
   ) => Promise<PushAdapter> | PushAdapter;
@@ -273,7 +277,7 @@ const claimStoreOf = (claimStore: PushFanoutClaimStore) => {
   };
 };
 
-const fanoutMessage = (
+export const fanoutMessage = (
   message: Omit<PushMessage, "safeTarget" | "tenant" | "to">,
   subscription: PushSubscription,
 ): PushMessage => ({
@@ -640,7 +644,19 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
           "push",
           fanoutMessage(message, s),
           Array(maxAttempts).fill(adapter),
-          async () => {},
+          async (adapter) => {
+            for (const policy of options.policies ?? [])
+              if (
+                (
+                  await policy.evaluate({
+                    adapter,
+                    channel: "push",
+                    message: structuredClone(fanoutMessage(message, s)),
+                  })
+                ).allowed !== true
+              )
+                throw new DispatchSuppressedError();
+          },
           {
             id: subscriptionId,
             parent: digest([roster!.fingerprint, entry]),
@@ -692,7 +708,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
             : {}),
           subscriptionId,
         };
-      } catch {
+      } catch (e) {
+        if (e instanceof DispatchSuppressedError)
+          return { attempts, status: "suppressed", subscriptionId };
         return { attempts, status: "indeterminate", subscriptionId };
       }
     };
@@ -718,6 +736,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     return {
       accepted: outcomes.filter((item) => item.status === "accepted").length,
       delivered: outcomes.filter((item) => item.status === "delivered").length,
+      suppressed: outcomes.filter((x) => x.status === "suppressed").length,
       failed: outcomes.filter((item) => item.status === "failed").length,
       indeterminate: outcomes.filter((item) => item.status === "indeterminate")
         .length,

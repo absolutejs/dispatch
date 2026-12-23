@@ -1,4 +1,9 @@
 import {
+  notificationRequest,
+  DispatchSuppressedError,
+  type NotificationPolicy,
+} from "./preferences";
+import {
   installNativeGuard,
   type NativePushPolicy,
   type NativeRegistration,
@@ -22,6 +27,7 @@ import type {
 export const DISPATCH_SCHEMA_SQL = TOOL_LEDGER_SCHEMA_SQL;
 type Entry = { id: string; digest: string; provider: string };
 export type DispatchRecord = { fingerprint: string; businessKey: string } & (
+  | { kind: "suppressed"; attempt: number; authorizationId: string }
   | { kind: "roster"; entries: Entry[] }
   | {
       kind: "accepted" | "invalid";
@@ -45,6 +51,7 @@ export type DispatchAttempt = Context & {
   message: unknown;
 };
 export type DispatchProtection = {
+  preferences: NotificationPolicy;
   native?: NativePushPolicy;
   tenant: string;
   account: string;
@@ -71,6 +78,7 @@ export function modeOf(options: DispatchMode) {
   requireValid(
     p &&
       !options.synthetic &&
+      typeof p.preferences?.verify === "function" &&
       p.ledger?.durable === true &&
       valid(p.tenant) &&
       valid(p.account) &&
@@ -111,13 +119,22 @@ export function createPostgresDispatchLedger(
     },
   };
 }
+const checks = new WeakMap<object, () => Promise<void>>();
+export async function recheckDispatchPermit(a: DispatchAttempt) {
+  const check = checks.get(a);
+  checks.delete(a);
+  requireValid(check);
+  await check();
+}
 const permits = new WeakMap<object, DispatchAttempt>();
 /** Vendor adapters must consume the exact object synchronously before any I/O. */
 export function consumeDispatchPermit(message: object, provider: string) {
   const allowed = permits.get(message);
   permits.delete(message);
   requireValid(valid(provider) && allowed?.provider === provider);
-  return structuredClone(allowed);
+  const copy = structuredClone(allowed);
+  checks.set(copy, checks.get(allowed)!);
+  return copy;
 }
 export async function claimed(
   p: DispatchProtection,
@@ -226,7 +243,36 @@ export async function submit(
           message: outgoing,
           authorizationId: grant.authorizationId,
         };
-        await policy(provider);
+        const suppressed = () => ({
+          kind: "suppressed" as const,
+          businessKey: ctx.businessKey,
+          fingerprint: ctx.fingerprint,
+          authorizationId: grant.authorizationId,
+          attempt: index + 1,
+        });
+        let denied = false,
+          active = true;
+        const verify = async () => {
+          requireValid(active);
+          try {
+            await policy(provider);
+            if (
+              (await p.preferences.verify(
+                notificationRequest(
+                  p.account,
+                  channel,
+                  message as never,
+                  device?.registration ?? device,
+                ),
+              )) !== true
+            )
+              throw Error();
+          } catch {
+            denied = true;
+            throw new DispatchSuppressedError();
+          }
+          requireValid(active && grant.expiresAt > Date.now());
+        };
         requireValid(
           (await p.retriesDisabled(structuredClone(attempt))) === true &&
             (await p.authorize(structuredClone(attempt))) === true,
@@ -237,10 +283,15 @@ export async function submit(
             valid(provider) &&
             grant.expiresAt > Date.now(),
         );
+        try {
+          await verify();
+        } catch (e) {
+          if (denied) return suppressed();
+          throw e;
+        }
         const payload = structuredClone(outgoing);
         const guard = native
           ? installNativeGuard(payload, p, attempt, async () => {
-              await policy(provider);
               requireValid(
                 (await p.retriesDisabled(structuredClone(attempt))) === true,
               );
@@ -251,10 +302,18 @@ export async function submit(
                   adapter.name === provider &&
                   (adapter as PushAdapter).nativeRoute === route,
               );
+              await verify();
               device?.started();
             })
           : undefined;
         if (!guard) {
+          checks.set(attempt, async () => {
+            requireValid(
+              (await p.authorize(structuredClone(attempt))) === true,
+            );
+            if (device) requireValid(await device.current());
+            await verify();
+          });
           permits.set(payload, attempt);
           device?.started();
         }
@@ -264,7 +323,11 @@ export async function submit(
           permits.delete(payload);
           guard?.clear();
           result = await sent;
+          active = false;
+          if (denied) return suppressed();
         } catch (error) {
+          active = false;
+          if (denied) return suppressed();
           permits.delete(payload);
           guard?.clear();
           if (
@@ -312,6 +375,7 @@ export async function submit(
     },
     device?.id,
   );
+  if (value.kind === "suppressed") throw new DispatchSuppressedError();
   requireValid(
     (value.kind === "accepted" ||
       (value.kind === "invalid" && native && !!device)) &&

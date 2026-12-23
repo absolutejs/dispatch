@@ -45,6 +45,7 @@ function fixture() {
       expiresAt: Date.now() + 30000,
     }),
     verifyAcceptance: async () => true,
+    preferences: { verify: async () => true },
     retriesDisabled: async () => true,
     native: {
       verifyRegistration: async () => true,

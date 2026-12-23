@@ -503,3 +503,21 @@ For device delivery, pass the opaque absolutePushReceipt from notification data 
 Stop all old writers and inventory legacy subscriptions offline. Require reviewed removal and fresh credentials for unbound rows. Use a transactional store enforcing stable owner, installation, route and credential history. Pass the returned subscription revision as `expectedRevision` on every rotation and removal. Configure `protection.native.verifyRegistration` and `verifyRemoval` to check the authenticated device, tenant, account, route and live permission for each operation. Never accept a route from a browser. On conflict stop and reconcile the original installation. Changing platforms requires removal and a new credential.
 
 Web Push uses the same protected capture and device acknowledgement contract as APNs and FCM. Use the PWA adapter with a verified installation and fanout even for a single device. A 201 with a validated resource reference establishes acceptance only. Review missing evidence and resume conditional retirement from captured 404 or 410 evidence. Never log endpoint URLs or keys.
+
+### Migrating to 0.14
+
+Stop old workers and quarantine queued work. Use a fresh cutover namespace.
+Before enqueue, construct notificationRequest(account, channel, message, registration)
+and persist approval of its operation and fingerprint with the verified purpose,
+owners, destination permissions and current preference revisions. For fanout use
+fanoutMessage per subscription with its exact registration ID and revision.
+Configure protection.preferences.verify against those immutable approvals.
+Return true only after checking every current owner, permission and revision.
+A denial ends that key with DispatchSuppressedError or a suppressed device outcome.
+Use a fresh approval and operation even after re-enrollment. Provider scheduling,
+opaque audiences and transport fallbacks must move to the host queue.
+Custom adapters must consumeDispatchPermit synchronously and await
+recheckDispatchPermit immediately before the single network request.
+Set recordStop on PostgreSQL inboxes to durably suppress verified destinations
+before acknowledgement. Custom inboxes must enforce the same order. Treat START
+as evidence only. Provider acceptance remains separate from delivery.
