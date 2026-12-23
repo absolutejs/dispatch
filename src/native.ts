@@ -13,12 +13,16 @@ export type NativeRegistration = {
   id: string;
   revision: string;
   registeredAt: number;
+  binding?: string;
   route: string;
 };
 export type NativePushPolicy = {
   capture: DispatchCapture;
   verifyRegistration: (
     input: RegisterPushSubscriptionInput,
+  ) => Promise<boolean>;
+  verifyRemoval?: (
+    input: import("./push").PushSubscription,
   ) => Promise<boolean>;
   authorizeAudience?: (attempt: DispatchAttempt) => Promise<boolean>;
 };
@@ -47,7 +51,12 @@ export type NativePushPermit = {
 };
 const guards = new WeakMap<
   object,
-  { provider: string; route: string; permit: NativePushPermit }
+  {
+    binding?: string;
+    provider: string;
+    route: string;
+    permit: NativePushPermit;
+  }
 >();
 function check(v: unknown): asserts v {
   if (!v) throw Error("Native push evidence or permission unavailable");
@@ -56,10 +65,13 @@ export function consumeNativePushPermit(
   message: object,
   provider: string,
   route: string,
+  subscription?: unknown,
 ) {
   const binding = guards.get(message);
   guards.delete(message);
   check(binding && binding.provider === provider && binding.route === route);
+  if (provider === "webpush")
+    check(subscription && binding.binding === digest(subscription));
   return binding.permit;
 }
 const identity = (a: DispatchAttempt) => digest(["native-push-v1", a]);
@@ -117,6 +129,7 @@ export function installNativeGuard(
   let started = false,
     result: NativePushEvidence | undefined;
   guards.set(payload, {
+    binding: registration?.binding,
     provider: a.provider,
     route,
     permit: {
@@ -139,7 +152,17 @@ export function installNativeGuard(
           id: response.id ?? "",
           push: { key, route, outcome: "accepted" },
         };
-        if (response.status === 200) {
+        if (a.provider === "webpush") {
+          check(registration?.binding);
+          if (response.status === 201)
+            check(response.id && /^[a-f0-9]{64}$/.test(response.id));
+          else {
+            check(response.status === 404 || response.status === 410);
+            captured.id = "rejection:" + key;
+            captured.push.outcome = "invalid";
+            captured.push.reason = String(response.status);
+          }
+        } else if (response.status === 200) {
           if (apple) check(response.id === uuid);
           else {
             const prefix = "projects/" + route.slice(4) + "/messages/";

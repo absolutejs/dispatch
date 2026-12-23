@@ -151,6 +151,7 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
       await push.register({
         ...target,
         id: first.id,
+        expectedRevision: first.revision,
         deviceId: "1",
         platform: "apns",
         route: "apns:test",

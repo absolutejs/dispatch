@@ -190,8 +190,13 @@ export async function submit(
   },
 ) {
   const providers = routes.map((r) => r.name);
-  const native = channel === "push" && ["apns", "fcm"].includes(providers[0]!);
+  const native =
+    channel === "push" && ["apns", "fcm", "webpush"].includes(providers[0]!);
   const route = (routes[0] as PushAdapter)?.nativeRoute;
+  if (channel === "push" && providers.includes("webpush"))
+    requireValid(
+      device?.registration?.binding && providers.every((n) => n === "webpush"),
+    );
   if (native)
     requireValid(valid(route) && p.native && (!device || device.registration));
   const request = {

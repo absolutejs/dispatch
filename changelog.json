@@ -8,6 +8,28 @@
 					"kind": "breaking",
 					"migration": {
 						"manual": true,
+						"instruction": "Re-register legacy devices after reviewed removal. Verify registrations and removals and pass expectedRevision for changes. Use protected Web Push fanout."
+					},
+					"summary": "Protect Web Push submissions and require revision-checked installation ownership.",
+					"symbols": [
+						"createPushLifecycle",
+						"RemovePushInstallationInput",
+						"PushSubscriptionStore",
+						"consumeNativePushPermit",
+						"NativePushPolicy",
+						"NativeRegistration"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.13.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "breaking",
+					"migration": {
+						"manual": true,
 						"instruction": "Re-register native subscriptions with a verified route and supply native capture, verification and revision-checked retirement. Do not replay old grants."
 					},
 					"summary": "Bind native push receipts, retirement and device acknowledgements to verified registration revisions.",

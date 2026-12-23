@@ -44,6 +44,7 @@ type PushSubscriptionBase = {
 export type PushSubscription = PushSubscriptionBase & PushProviderCredential;
 
 type RegisterPushSubscriptionBase = {
+  expectedRevision?: string;
   route?: string;
   deviceId: string;
   id?: string;
@@ -66,6 +67,7 @@ export type RegisterPushInstallationInput = Omit<
   };
 
 export type RemovePushInstallationInput = {
+  expectedRevision?: string;
   installationId: string;
   tenant: string;
   userId: string;
@@ -101,8 +103,16 @@ export type PushSubscriptionStore = {
   list: (
     query: PushSubscriptionQuery,
   ) => Promise<ReadonlyArray<PushSubscription>>;
-  remove: (input: { id: string; tenant: string }) => Promise<void>;
-  upsert: (subscription: PushSubscription) => Promise<PushSubscription>;
+  remove: (input: {
+    id: string;
+    tenant: string;
+    expectedRevision?: string;
+    userId?: string;
+  }) => Promise<void>;
+  upsert: (
+    subscription: PushSubscription,
+    expectedRevision?: string,
+  ) => Promise<PushSubscription>;
 };
 
 export type PushFanoutClaim =
@@ -288,9 +298,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       watchDispatch("devices", "read", () => options.store.list(query)),
     remove: (input) =>
       watchDispatch("devices", "write", () => options.store.remove(input)),
-    upsert: (subscription) =>
+    upsert: (subscription, expected) =>
       watchDispatch("devices", "write", () =>
-        options.store.upsert(subscription),
+        options.store.upsert(subscription, expected),
       ),
   };
   const claims = options.claimStore && claimStoreOf(options.claimStore);
@@ -315,10 +325,12 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     input: RegisterPushSubscriptionInput,
   ): Promise<PushSubscription> => {
     input = structuredClone(input);
-    if (protection && input.platform !== "webpush") {
+    if (protection) {
       if (
         input.tenant !== protection.tenant ||
         !input.route?.startsWith(input.platform + ":") ||
+        !input.route.slice(input.platform.length + 1).trim() ||
+        (input.id !== undefined && !input.expectedRevision) ||
         (await protection.native?.verifyRegistration(
           structuredClone(input),
         )) !== true
@@ -326,25 +338,29 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
         throw Error("Verified registration required");
     }
     const now = clock();
-    return store.upsert({
-      ...(input.route ? { route: input.route } : {}),
-      createdAt: now,
-      deviceId: nonEmpty("deviceId", input.deviceId),
-      enabled: true,
-      id: input.id ? nonEmpty("id", input.id) : idGenerator(),
-      lastSeenAt: now,
-      ...(input.locale ? { locale: input.locale } : {}),
-      ...providerCredential(input),
-      tenant: nonEmpty("tenant", input.tenant),
-      topics: normalizedTopics(input.topics),
-      updatedAt: now,
-      userId: nonEmpty("userId", input.userId),
-    });
+    return store.upsert(
+      {
+        ...(input.route ? { route: input.route } : {}),
+        createdAt: now,
+        deviceId: nonEmpty("deviceId", input.deviceId),
+        enabled: true,
+        id: input.id ? nonEmpty("id", input.id) : idGenerator(),
+        lastSeenAt: now,
+        ...(input.locale ? { locale: input.locale } : {}),
+        ...providerCredential(input),
+        tenant: nonEmpty("tenant", input.tenant),
+        topics: normalizedTopics(input.topics),
+        updatedAt: now,
+        userId: nonEmpty("userId", input.userId),
+      },
+      input.expectedRevision,
+    );
   };
 
   const registerInstallation = async (
     input: RegisterPushInstallationInput,
   ): Promise<{ installationId: string; subscription: PushSubscription }> => {
+    input = structuredClone(input);
     const tenant = nonEmpty("tenant", input.tenant);
     const userId = nonEmpty("userId", input.userId);
     const suppliedInstallation = input.installationId
@@ -360,7 +376,17 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     )
       throw new PushInstallationOwnershipError();
     const current = existing.find((item) => item.platform === input.platform);
+    if (
+      protection &&
+      suppliedInstallation &&
+      (existing.length !== 1 ||
+        !current ||
+        !input.expectedRevision ||
+        current.revision !== input.expectedRevision)
+    )
+      throw new PushInstallationOwnershipError();
     const subscription = await register({
+      expectedRevision: input.expectedRevision,
       deviceId: installationId,
       ...(input.route ? { route: input.route } : {}),
       ...(current ? { id: current.id } : {}),
@@ -372,11 +398,12 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       topics: input.topics,
       userId,
     });
-    await Promise.all(
-      existing
-        .filter((item) => item.id !== subscription.id)
-        .map((item) => store.remove({ id: item.id, tenant })),
-    );
+    if (!protection)
+      await Promise.all(
+        existing
+          .filter((item) => item.id !== subscription.id)
+          .map((item) => store.remove({ id: item.id, tenant })),
+      );
 
     return { installationId, subscription };
   };
@@ -384,6 +411,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
   const removeInstallation = async (
     input: RemovePushInstallationInput,
   ): Promise<void> => {
+    input = structuredClone(input);
     const tenant = nonEmpty("tenant", input.tenant);
     const userId = nonEmpty("userId", input.userId);
     const installationId = nonEmpty("installationId", input.installationId);
@@ -391,6 +419,26 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       deviceId: installationId,
       tenant,
     });
+    if (protection) {
+      const row = existing[0];
+      if (
+        tenant !== protection.tenant ||
+        existing.length !== 1 ||
+        !row ||
+        row.userId !== userId ||
+        !input.expectedRevision ||
+        row.revision !== input.expectedRevision ||
+        (await protection.native?.verifyRemoval?.(structuredClone(row))) !==
+          true
+      )
+        throw new PushInstallationOwnershipError();
+      return store.remove({
+        tenant,
+        userId,
+        id: row.id,
+        expectedRevision: input.expectedRevision,
+      });
+    }
     if (existing.some((item) => item.userId !== userId))
       throw new PushInstallationOwnershipError();
     await Promise.all(
@@ -577,7 +625,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
         if (!s) throw Error("Device changed");
         const adapter = await options.adapterFor(structuredClone(s));
         if (adapter.name !== entry.provider) throw Error("Route changed");
-        const native = s.platform !== "webpush";
+        const native = true;
         if (
           native &&
           (!store.retire ||
@@ -599,6 +647,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
             ...(native
               ? {
                   registration: {
+                    ...(s.platform === "webpush"
+                      ? { binding: digest(s.subscription) }
+                      : {}),
                     route: s.route!,
                     revision: s.revision!,
                     registeredAt: s.lastSeenAt,
@@ -680,7 +731,10 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
   return {
     register,
     registerInstallation,
-    remove: (input: { id: string; tenant: string }) => store.remove(input),
+    remove: (input: { id: string; tenant: string }) =>
+      protection
+        ? Promise.reject(new PushInstallationOwnershipError())
+        : store.remove(input),
     removeInstallation,
     send,
   };
@@ -690,6 +744,9 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
   inspect: () => ReadonlyArray<PushSubscription>;
 } => {
   const records = new Map<string, PushSubscription>();
+  const used = new Set<string>();
+  const fence = (s: PushSubscription) =>
+    digest([s.tenant, s.platform, credentialIdentity(s)]);
   const key = (tenant: string, id: string) => `${tenant}\u0000${id}`;
   return {
     retire: async (input) => {
@@ -715,9 +772,9 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
           updatedAt: Date.now(),
         });
     },
-    inspect: () => [...records.values()],
+    inspect: () => structuredClone([...records.values()]),
     list: async (query) =>
-      [...records.values()].filter(
+      structuredClone([...records.values()]).filter(
         (item) =>
           item.tenant === query.tenant &&
           (!query.ids || query.ids.includes(item.id)) &&
@@ -726,10 +783,43 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
           (!query.platform || item.platform === query.platform) &&
           (!query.topic || item.topics.includes(query.topic)),
       ),
-    remove: async ({ id, tenant }) => {
+    remove: async ({ id, tenant, expectedRevision, userId }) => {
+      const row = records.get(key(tenant, id));
+      if (
+        row?.route &&
+        (!expectedRevision ||
+          row.revision !== expectedRevision ||
+          row.userId !== userId)
+      )
+        throw new PushInstallationOwnershipError();
       records.delete(key(tenant, id));
     },
-    upsert: async (subscription) => {
+    upsert: async (subscription, expected) => {
+      subscription = structuredClone(subscription);
+      const old = records.get(key(subscription.tenant, subscription.id));
+      const matches = [...records.values()].filter(
+        (r) =>
+          r.tenant === subscription.tenant &&
+          (r.deviceId === subscription.deviceId ||
+            r.id === subscription.id ||
+            fence(r) === fence(subscription)),
+      );
+      if (subscription.route || matches.some((r) => r.route)) {
+        if (
+          matches.some((r) => r !== old) ||
+          (old
+            ? !expected ||
+              old.revision !== expected ||
+              old.route !== subscription.route ||
+              old.userId !== subscription.userId ||
+              old.deviceId !== subscription.deviceId
+            : expected !== undefined) ||
+          (used.has(fence(subscription)) &&
+            (!old || fence(old) !== fence(subscription) || !old.enabled))
+        )
+          throw new PushInstallationOwnershipError();
+        used.add(fence(subscription));
+      }
       subscription = { ...subscription, revision: crypto.randomUUID() };
       const duplicate = [...records.values()].find(
         (item) =>
@@ -747,7 +837,7 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
           }
         : subscription;
       if (duplicate) records.delete(key(duplicate.tenant, duplicate.id));
-      records.set(key(next.tenant, next.id), next);
+      records.set(key(next.tenant, next.id), structuredClone(next));
       return next;
     },
   };

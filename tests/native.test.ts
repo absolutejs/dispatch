@@ -136,7 +136,12 @@ test("retirement resumes only against the exact registration", async () => {
       timestamp: Date.now(),
     }));
     expect((await f.send()).indeterminate).toBe(1);
-    if (replace) await f.push.register({ ...input, id: s.id });
+    if (replace)
+      await f.push.register({
+        ...input,
+        id: s.id,
+        expectedRevision: s.revision,
+      });
     expect((await recoverNativePush(f.p, f.attempt(), f.store)).status).toBe(
       replace ? "superseded" : "retired",
     );
@@ -195,3 +200,36 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
     }
   },
 );
+test("web registrations fence account switches, stale removal and endpoint reuse", async () => {
+  const { p, push } = fixture();
+  const web = {
+    ...target,
+    platform: "webpush" as const,
+    route: "webpush:test",
+    subscription: {
+      endpoint: "https://push.example/a",
+      keys: { auth: "abc", p256dh: "abc" },
+    },
+  };
+  const first = await push.registerInstallation(web);
+  await expect(
+    push.registerInstallation({ ...web, userId: "other" }),
+  ).rejects.toThrow();
+  const current = {
+    ...target,
+    installationId: first.installationId,
+    expectedRevision: first.subscription.revision,
+  };
+  const race = await Promise.allSettled(
+    [1, 2].map(() => push.registerInstallation({ ...web, ...current })),
+  );
+  expect(race.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  p.native!.verifyRemoval = async () => true;
+  await expect(push.removeInstallation(current)).rejects.toThrow();
+  const won = race.find((x) => x.status === "fulfilled")!;
+  await push.removeInstallation({
+    ...current,
+    expectedRevision: won.value.subscription.revision,
+  });
+  await expect(push.registerInstallation(web)).rejects.toThrow();
+});
