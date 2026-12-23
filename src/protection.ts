@@ -386,3 +386,60 @@ export async function submit(
   );
   return value;
 }
+
+/** Read-only. Missing evidence never authorizes another attempt. */
+export async function lookupEmailReceipt(
+  protection: DispatchProtection,
+  provider: string,
+  input: import("./index").EmailMessage,
+  authorizeRead: (request: Context) => Promise<boolean>,
+) {
+  const p = modeOf({ protection })!;
+  const message = structuredClone(input);
+  const key = message.idempotencyKey;
+  requireValid(
+    valid(provider) &&
+      message.tenant === p.tenant &&
+      key?.startsWith(p.cutover + ":") &&
+      key.length > p.cutover.length + 1,
+  );
+  const request = { channel: "email", message, providers: [provider] };
+  const businessKey = digest([p.tenant, p.account, key, null]);
+  const fingerprint = digest([p.cutover, request]);
+  const ctx = {
+    tenant: p.tenant,
+    account: p.account,
+    cutover: p.cutover,
+    businessKey,
+    fingerprint,
+    request,
+  };
+  requireValid((await authorizeRead(structuredClone(ctx))) === true);
+  const ledger = p.ledger as ToolLedger<DispatchRecord> & {
+    lookup?: (q: {
+      name: string;
+      businessKey: string;
+      fingerprint: string;
+    }) => Promise<DispatchRecord | undefined>;
+  };
+  requireValid(typeof ledger.lookup === "function");
+  const value = await ledger.lookup({
+    name: "dispatch.v1",
+    businessKey,
+    fingerprint,
+  });
+  requireValid((await authorizeRead(structuredClone(ctx))) === true);
+  if (value === undefined) return;
+  requireValid(
+    value.businessKey === businessKey &&
+      value.fingerprint === fingerprint &&
+      (value.kind === "accepted" || value.kind === "suppressed") &&
+      value.attempt === 1 &&
+      valid(value.authorizationId),
+  );
+  if (value.kind === "accepted")
+    requireValid(
+      value.receipt.provider === provider && Number.isFinite(value.receipt.at),
+    );
+  return structuredClone(value);
+}

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { SQL } from "bun";
 import {
   createDispatcher,
+  lookupEmailReceipt,
   createPushLifecycle,
   memoryPushSubscriptionStore,
   consumeNativePushPermit,
@@ -193,8 +194,37 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         to: "offline@example.invalid",
         subject: "test",
       };
+      expect(
+        await lookupEmailReceipt(
+          protection,
+          "offline",
+          input,
+          async () => true,
+        ),
+      ).toBeUndefined();
       await Promise.allSettled([mail.email(input), mail.email(input)]);
       expect(await mail.email(input)).toEqual(receipt);
+      expect(
+        (
+          await lookupEmailReceipt(
+            protection,
+            "offline",
+            input,
+            async () => true,
+          )
+        )?.kind,
+      ).toBe("accepted");
+      await expect(
+        lookupEmailReceipt(
+          protection,
+          "offline",
+          { ...input, subject: "other" },
+          async () => true,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        lookupEmailReceipt(protection, "offline", input, async () => false),
+      ).rejects.toThrow();
       expect(sent).toBe(1);
       await expect(
         mail.email({ ...input, subject: "other" }),

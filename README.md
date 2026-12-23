@@ -521,3 +521,5 @@ recheckDispatchPermit immediately before the single network request.
 Set recordStop on PostgreSQL inboxes to durably suppress verified destinations
 before acknowledgement. Custom inboxes must enforce the same order. Treat START
 as evidence only. Provider acceptance remains separate from delivery.
+
+Use lookupEmailReceipt with the original provider, exact message including sender defaults, and a separate live read authorization. Missing evidence requires reconciliation. This never sends or claims work.

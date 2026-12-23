@@ -1,5 +1,5 @@
 export * from "./preferences";
-export { recheckDispatchPermit } from "./protection";
+export { lookupEmailReceipt, recheckDispatchPermit } from "./protection";
 import { modeOf, submit, type DispatchMode } from "./protection";
 export {
   consumeDispatchPermit,

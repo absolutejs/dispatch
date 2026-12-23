@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Add exact read-only email receipt lookup to PostgreSQL ledgers without starting delivery.",
+					"symbols": [
+						"lookupEmailReceipt",
+						"createPostgresDispatchLedger"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.14.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"manual": true,
