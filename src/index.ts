@@ -1,3 +1,13 @@
+import { modeOf, submit, type DispatchMode } from "./protection";
+export {
+  consumeDispatchPermit,
+  createPostgresDispatchLedger,
+  DISPATCH_SCHEMA_SQL,
+  type DispatchMode,
+  type DispatchAttempt,
+  type DispatchProtection,
+  type DispatchRecord,
+} from "./protection";
 /**
  * @absolutejs/dispatch — provider-agnostic outbound message dispatcher
  * for the AbsoluteJS ecosystem.
@@ -392,6 +402,7 @@ export type MessagingAdapter = {
 };
 
 export type PushAdapter = {
+  isFailoverEligible?: (error: unknown) => boolean;
   send: (message: PushMessage) => Promise<DispatchResult>;
   readonly name: string;
 };
@@ -429,7 +440,7 @@ export class DispatchPolicyDeniedError extends Error {
 // Dispatcher factory
 // -----------------------------------------------------------------------------
 
-export type DispatcherOptions = {
+export type DispatcherOptions = DispatchMode & {
   email?: EmailAdapter;
   messaging?: MessagingAdapter;
   messagingFailover?: MessagingProviderFailover;
@@ -538,6 +549,12 @@ const operationalTargetOf = (
 };
 
 export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
+  const protection = modeOf(options);
+  options = {
+    ...options,
+    policies: [...(options.policies ?? [])],
+    defaultFrom: structuredClone(options.defaultFrom),
+  };
   const clock = options.clock ?? Date.now;
   const onError =
     options.onError ??
@@ -623,7 +640,11 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
   ) => {
     for (const policy of options.policies ?? []) {
       const decision = await watchDispatch("policies", policy.name, () =>
-        policy.evaluate({ adapter: provider, channel, message }),
+        policy.evaluate({
+          adapter: provider,
+          channel,
+          message: structuredClone(message),
+        }),
       );
       if (!decision.allowed) {
         throw new DispatchPolicyDeniedError({
@@ -662,10 +683,27 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
       },
     });
     try {
-      await authorize(adapter.name, channel, message);
+      if (!protection) await authorize(adapter.name, channel, message);
+      const live = async () => {
+        const routes = [adapter];
+        if (channel === "messaging" && failover)
+          for (const route of failover.backups)
+            if (
+              !route.when ||
+              route.when(structuredClone(message as MessagingMessage))
+            )
+              routes.push(route.adapter);
+        await authorize(adapter.name, channel, message);
+        return (
+          await submit(protection!, channel, message, routes, (name) =>
+            authorize(name, channel, message),
+          )
+        ).receipt as R;
+      };
       const done = startDispatchWait(channel);
       // An adapter that throws before its first await counts too.
-      const result = await (async () => runSend(adapter))()
+      const result = await (async () =>
+        protection ? live() : runSend(adapter))()
         .catch((error: unknown) => {
           recordDispatchFailure(channel, adapter.name, error);
           throw error;
@@ -715,13 +753,14 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
   };
 
   return {
-    email: (message) =>
-      dispatch("email", message, options.email, (adapter) =>
-        (adapter as EmailAdapter).send({
-          ...message,
-          from: message.from ?? defaultFromEmail,
-        }),
-      ),
+    email: (input) => {
+      const message = structuredClone(input);
+      if (message.from === undefined && defaultFromEmail !== undefined)
+        message.from = defaultFromEmail;
+      return dispatch("email", message, options.email, (adapter) =>
+        (adapter as EmailAdapter).send(message),
+      );
+    },
     metrics: (): DispatcherMetrics => ({
       byChannel: {
         email: { ...counters.byChannel.email },
@@ -731,28 +770,25 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
       failed: counters.failed,
       sent: counters.sent,
     }),
-    push: (message) =>
-      dispatch("push", message, options.push, (adapter) =>
+    push: (input) => {
+      const message = structuredClone(input);
+      return dispatch("push", message, options.push, (adapter) =>
         (adapter as PushAdapter).send(message),
-      ),
-    messaging: (message) => {
-      const outgoing = {
-        ...message,
-        from: message.from ?? defaultFromMessaging,
-      };
-      return dispatch(
-        "messaging",
-        failover ? outgoing : message,
-        options.messaging,
-        (adapter) =>
-          failover
-            ? sendWithProviderFailover(
-                adapter as MessagingAdapter,
-                failover,
-                outgoing,
-                (provider) => authorize(provider, "messaging", outgoing),
-              )
-            : (adapter as MessagingAdapter).send(outgoing),
+      );
+    },
+    messaging: (input) => {
+      const outgoing = structuredClone(input);
+      if (outgoing.from === undefined && defaultFromMessaging !== undefined)
+        outgoing.from = structuredClone(defaultFromMessaging);
+      return dispatch("messaging", outgoing, options.messaging, (adapter) =>
+        failover
+          ? sendWithProviderFailover(
+              adapter as MessagingAdapter,
+              failover,
+              outgoing,
+              (provider) => authorize(provider, "messaging", outgoing),
+            )
+          : (adapter as MessagingAdapter).send(outgoing),
       );
     },
   };

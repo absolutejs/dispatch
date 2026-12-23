@@ -9,6 +9,7 @@ test("a transient receipt error never resends an accepted notification", async (
   let calls = 0;
   const claims = memoryPushFanoutClaimStore();
   const lifecycle = createPushLifecycle({
+    synthetic: true,
     store: memoryPushSubscriptionStore(),
     claimStore: {
       ...claims,
@@ -68,6 +69,7 @@ test("a transient receipt error never resends an accepted notification", async (
 });
 test("non-retryable rejections count exactly one attempt", async () => {
   const lifecycle = createPushLifecycle({
+    synthetic: true,
     store: memoryPushSubscriptionStore(),
     adapterFor: () => ({
       name: "test",

@@ -51,8 +51,15 @@ const failWith =
     throw Object.assign(new Error(message), extra);
   };
 const works = async () => ({ at: 1, provider: "p" });
-const emailer = (send: EmailAdapter["send"], options: DispatcherOptions = {}) =>
-  createDispatcher({ email: { name: "resend", send }, ...options });
+const emailer = (
+  send: EmailAdapter["send"],
+  options: Partial<Omit<DispatcherOptions, "synthetic" | "protection">> = {},
+) =>
+  createDispatcher({
+    synthetic: true,
+    email: { name: "resend", send },
+    ...options,
+  });
 const mail = { subject: "Hi", text: "Secret", to: "ana@example.com" };
 const text = {
   content: { kind: "text", text: "Secret" },
@@ -239,6 +246,7 @@ describe("around a send", () => {
       }),
     } as MessagingAdapter;
     const dispatcher = createDispatcher({
+      synthetic: true,
       messaging: {
         isFailoverEligible: () => true,
         name: "twilio",
@@ -289,6 +297,7 @@ describe("push", () => {
     const store = memoryPushSubscriptionStore();
     const claimStore = memoryPushFanoutClaimStore();
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: () => ({ name: "fcm", send: () => send(mail) }),
       claimStore: { ...claimStore, ...overrides.claims },
       retryDelay: async () => {},

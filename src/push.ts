@@ -1,4 +1,11 @@
 import {
+  modeOf,
+  claimed,
+  digest,
+  submit,
+  type DispatchMode,
+} from "./protection";
+import {
   recordDispatchFailure,
   recordDispatchProblem,
   recordDispatchSuccess,
@@ -111,12 +118,19 @@ export type PushFanoutOutcome = {
   attempts: number;
   provider?: string;
   providerMessageId?: string;
-  status: "delivered" | "failed" | "indeterminate" | "retired" | "skipped";
+  status:
+    | "accepted"
+    | "delivered"
+    | "failed"
+    | "indeterminate"
+    | "retired"
+    | "skipped";
   subscriptionId: string;
   error?: unknown;
 };
 
 export type PushFanoutResult = {
+  accepted: number;
   delivered: number;
   failed: number;
   indeterminate: number;
@@ -126,7 +140,7 @@ export type PushFanoutResult = {
   targeted: number;
 };
 
-export type CreatePushLifecycleOptions = {
+export type CreatePushLifecycleOptions = DispatchMode & {
   adapterFor: (
     subscription: PushSubscription,
   ) => Promise<PushAdapter> | PushAdapter;
@@ -253,6 +267,10 @@ const fanoutMessage = (
 });
 
 export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
+  const protection = modeOf(options);
+  if (protection && options.claimStore)
+    throw Error("Legacy fanout claims require offline migration");
+  options = { ...options };
   const store: PushSubscriptionStore = {
     disable: (input) =>
       watchDispatch("devices", "write", () => options.store.disable(input)),
@@ -272,7 +290,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
   const maxAttempts = options.maxAttempts ?? 3;
   if (!Number.isInteger(concurrency) || concurrency < 1)
     throw new Error("[dispatch] push concurrency must be a positive integer");
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1)
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100)
     throw new Error("[dispatch] push maxAttempts must be a positive integer");
   const retryDelay =
     options.retryDelay ??
@@ -470,15 +488,108 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     target: PushTarget,
     message: Omit<PushMessage, "safeTarget" | "tenant" | "to">,
   ): Promise<PushFanoutResult> => {
-    const subscriptions = (await store.list(queryForTarget(target))).filter(
-      (subscription) => subscription.enabled,
-    );
+    target = structuredClone(target);
+    message = structuredClone(message);
+    const list = async () => {
+      const q = queryForTarget(target);
+      if (!q.tenant || !(q.userId || q.deviceId || q.topic || q.ids?.length))
+        throw Error("Missing push target");
+      const rows = structuredClone(await store.list(structuredClone(q))).filter(
+        (s) => s.enabled,
+      );
+      if (
+        new Set(rows.map((s) => s.id)).size !== rows.length ||
+        rows.some(
+          (s) =>
+            !s.id ||
+            s.tenant !== q.tenant ||
+            (q.userId && s.userId !== q.userId) ||
+            (q.deviceId && s.deviceId !== q.deviceId) ||
+            (q.topic && !s.topics.includes(q.topic)) ||
+            (q.ids && !q.ids.includes(s.id)),
+        )
+      )
+        throw Error("Invalid push roster");
+      return rows;
+    };
+    const roster = protection
+      ? await claimed(
+          protection,
+          target.tenant,
+          message.idempotencyKey,
+          { channel: "fanout", message, target, maxAttempts },
+          async (ctx) => {
+            const entries = [];
+            for (const s of await list())
+              entries.push({
+                id: s.id,
+                digest: digest(s),
+                provider: (await options.adapterFor(structuredClone(s))).name,
+              });
+            return {
+              kind: "roster",
+              entries,
+              businessKey: ctx.businessKey,
+              fingerprint: ctx.fingerprint,
+            };
+          },
+        )
+      : undefined;
+    if (roster && roster.kind !== "roster")
+      throw Error("Invalid roster receipt");
+    const subscriptions = roster ? roster.entries : await list();
+    const managed = async (entry: {
+      id: string;
+      digest: string;
+      provider: string;
+    }): Promise<PushFanoutOutcome> => {
+      const subscriptionId = entry.id;
+      try {
+        const lookup = async () =>
+          (await list()).find(
+            (s) => s.id === subscriptionId && digest(s) === entry.digest,
+          );
+        const s = await lookup();
+        if (!s) throw Error("Device changed");
+        const adapter = await options.adapterFor(structuredClone(s));
+        if (adapter.name !== entry.provider) throw Error("Route changed");
+        const result = await submit(
+          protection!,
+          "push",
+          fanoutMessage(message, s),
+          Array(maxAttempts).fill(adapter),
+          async () => {},
+          {
+            id: subscriptionId,
+            parent: digest([roster!.fingerprint, entry]),
+            current: async () => !!(await lookup()),
+            delay: retryDelay,
+          },
+        );
+        return {
+          attempts: result.attempt,
+          status: "accepted",
+          provider: result.receipt.provider,
+          ...(result.receipt.id
+            ? { providerMessageId: result.receipt.id }
+            : {}),
+          subscriptionId,
+        };
+      } catch {
+        return { attempts: 0, status: "indeterminate", subscriptionId };
+      }
+    };
     const outcomes: PushFanoutOutcome[] = [];
     let cursor = 0;
     const worker = async () => {
       while (cursor < subscriptions.length) {
         const subscription = subscriptions[cursor++];
-        if (subscription) outcomes.push(await sendOne(subscription, message));
+        if (subscription)
+          outcomes.push(
+            "digest" in subscription
+              ? await managed(subscription)
+              : await sendOne(subscription, message),
+          );
       }
     };
     await Promise.all(
@@ -488,6 +599,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       ),
     );
     return {
+      accepted: outcomes.filter((item) => item.status === "accepted").length,
       delivered: outcomes.filter((item) => item.status === "delivered").length,
       failed: outcomes.filter((item) => item.status === "failed").length,
       indeterminate: outcomes.filter((item) => item.status === "indeterminate")

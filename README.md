@@ -1,5 +1,37 @@
 # @absolutejs/dispatch
 
+## Breaking migration to 0.11
+
+Stop all old writers. Inventory the old operation table with dispatch-push-postgres, retain every old key in quarantine and investigate outstanding deliveries offline. There is no safe conversion to an approved recipient list. Never mint new keys for old work. Provision a fresh reviewed key prefix (for example v11) per cutover, reserve it exclusively for new operations and never change it on retry. Upgrade all adapters together with one shared instance of Dispatch. Direct vendor calls reject without a one-use permit. Only use synthetic mode with offline mocks.
+
+Apply DISPATCH_SCHEMA_SQL. Keep result objects encrypted in protected host storage across restarts, including frozen rosters. Supply a dedicated account per stable sending authority. Keep its identity across credentials and route changes.
+
+```ts
+const ledger = createPostgresDispatchLedger({
+  tenant,
+  account,
+  runner,
+  results,
+  verifyReview,
+});
+const protection: DispatchProtection = {
+  tenant,
+  account,
+  ledger,
+  cutover: "v11",
+  approve,
+  authorize,
+  retriesDisabled,
+  verifyAcceptance,
+};
+```
+
+- Resolve tenant and account from trusted host identity. The host supplies tenant and idempotencyKey on every message (target tenant on fanout), including manifest tools. Reject caller-chosen business keys. Use plain JSON and omit absent fields. The provider receives an opaque, scoped key.
+- authorize checks current access to the exact request before admission and replay. approve must load a durable, unexpired grant for tenant, account, businessKey and fingerprint and return those fields plus authorizationId and expiresAt in epoch milliseconds. Reject unreviewed cutovers. Record this binding for recovery. A roster and each recipient require separate grants. Verify the selected device, route and current permission again in authorize for each attempt. Keep credentials and route configuration immutable for that binding.
+- retriesDisabled must verify single-attempt SDK and transport configuration on each route. Disable automatic retries, redirects and middleware replay. Reject unknown settings. For AWS SDK v3 set maxAttempts to 1. Configure provider-specific keyed stores where required. Only a trusted adapter proving a definitive refusal may return true from isFailoverEligible. Timeouts and status codes alone cannot establish this.
+- verifyAcceptance checks the exact account, provider, request, authorizationId, attempt and receipt against independent evidence. Track final delivery via authenticated callbacks separately. Live push reports accepted. Synthetic tests retain the legacy delivered count. Replays recover the original receipt, so deduplicate metrics by operation.
+- Restrict ledger.pending() and ledger.resolve() to authorized operators. Require verifyReview to independently verify the stopped worker, tenant, account, review ID, operator, reason and evidence. Confirm only the original DispatchRecord including its businessKey, fingerprint, authorizationId, attempt and verified receipt. For a lost roster require the exact protected roster or verify no send and review new authorization. A no-effect decision requires affirmative proof and a fresh grant ID. Never clear an unknown by timeout. Keep result and replay records for the entire reuse horizon.
+
 Provider-agnostic outbound message dispatcher for the AbsoluteJS
 ecosystem.
 
@@ -40,6 +72,7 @@ import { Resend } from "resend";
 const resend = new Resend(process.env.RESEND_KEY!);
 
 const dispatcher = createDispatcher({
+  protection,
   email: createResendAdapter({ client: resend }),
   defaultFrom: { email: "no-reply@acme.io" },
 });
@@ -48,7 +81,8 @@ await dispatcher.email({
   to: "alice@example.com",
   subject: "Welcome to Acme",
   text: "Hi Alice, click here to verify: ...",
-  tenant: "tenant-A", // optional — propagates to OTel + audit
+  tenant: "tenant-A",
+  idempotencyKey: "v11:welcome:42",
 });
 ```
 
@@ -156,14 +190,11 @@ the adapter per subscription to support tenant-specific credentials.
 
 ```ts
 import { createPushLifecycle } from "@absolutejs/dispatch";
-import {
-  createPostgresPushFanoutClaimStore,
-  createPostgresPushSubscriptionStore,
-} from "@absolutejs/dispatch-push-postgres";
+import { createPostgresPushSubscriptionStore } from "@absolutejs/dispatch-push-postgres";
 
 const push = createPushLifecycle({
   adapterFor: ({ platform, tenant }) => adapters.forTenant(tenant, platform),
-  claimStore: createPostgresPushFanoutClaimStore(idempotentOperations),
+  protection,
   store: createPostgresPushSubscriptionStore(transactionRunner),
 });
 
@@ -203,7 +234,7 @@ await push.send(
   {
     body: "Database latency is elevated",
     deepLink: "absolute://incidents/42",
-    idempotencyKey: "incident-42:opened",
+    idempotencyKey: "v11:incident-42:opened",
     sound: "default",
     title: "Production alert",
   },
@@ -225,17 +256,19 @@ Configure an ordered list of backup adapters when constructing the dispatcher. E
 
 ```ts
 const dispatch = createDispatcher({
+  protection,
   messaging: twilio,
   messagingFailover: {
-    backups: [{ adapter: telnyx, when: message => message.to.transport === "sms" }],
-    idempotency: { scope: "transactional", store: sharedOperationStore },
+    backups: [
+      { adapter: telnyx, when: (message) => message.to.transport === "sms" },
+    ],
   },
 });
 ```
 
 Dispatch authorizes each provider before contacting it. Timeouts, unknown outcomes and policy denials stop routing. The result identifies the accepting provider and lists the contacted providers in `providerAttempts`. Per-message `fallbacks` still configure transport changes within an adapter.
 
-Keyed sends require a shared `IdempotentOperationStore<MessagingDispatchResult>` from `@absolutejs/reliability`. Use its PostgreSQL store across workers, a stable scope per routing configuration, and each adapter’s normal keyed-send configuration. A repeated key replays the result. An interrupted send that might have reached any provider requires reconciliation before resubmission.
+Live failover uses the same protected ledger as direct sends. Reconcile unknown attempts before resubmission.
 
 ### Pre-send authorization policies
 
@@ -245,6 +278,7 @@ messaging-consent policy.
 
 ```ts
 const dispatcher = createDispatcher({
+  protection,
   policies: [messagingConsentPolicy],
   messaging,
 });
@@ -325,16 +359,16 @@ const checker = createHealthChecker({
 });
 ```
 
-| Check | Audience | Warns | Fails |
-| --- | --- | --- | --- |
-| `dispatch_email`, `dispatch_messaging`, `dispatch_push` | public | 1% of a provider's sends failed, or one hasn't answered for a minute | 3 in a row or half of them; at once for a refused key, a used-up allowance, an unapproved sender or no provider |
-| `dispatch_delivery` | public | 20% of accepted messages never arrived, in the last hour | half of them |
-| `dispatch_failover` | team | the main provider turned messages away and a backup sent them | 3 in a row |
-| `dispatch_push_devices` | team | the subscription store failed | 3 in a row |
-| `dispatch_push_tokens` | team | half of the devices were refused and switched off, in the last hour | 90% |
-| `dispatch_receipts` | team | the claim or idempotency store failed, or a send can't be confirmed | 3 in a row |
-| `dispatch_policies` | team | a policy threw (a policy that says no never counts) | 3 in a row |
-| `dispatch_audit` | team | the audit sink failed | 3 in a row |
+| Check                                                   | Audience | Warns                                                                | Fails                                                                                                           |
+| ------------------------------------------------------- | -------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `dispatch_email`, `dispatch_messaging`, `dispatch_push` | public   | 1% of a provider's sends failed, or one hasn't answered for a minute | 3 in a row or half of them; at once for a refused key, a used-up allowance, an unapproved sender or no provider |
+| `dispatch_delivery`                                     | public   | 20% of accepted messages never arrived, in the last hour             | half of them                                                                                                    |
+| `dispatch_failover`                                     | team     | the main provider turned messages away and a backup sent them        | 3 in a row                                                                                                      |
+| `dispatch_push_devices`                                 | team     | the subscription store failed                                        | 3 in a row                                                                                                      |
+| `dispatch_push_tokens`                                  | team     | half of the devices were refused and switched off, in the last hour  | 90%                                                                                                             |
+| `dispatch_receipts`                                     | team     | the claim or idempotency store failed, or a send can't be confirmed  | 3 in a row                                                                                                      |
+| `dispatch_policies`                                     | team     | a policy threw (a policy that says no never counts)                  | 3 in a row                                                                                                      |
+| `dispatch_audit`                                        | team     | the audit sink failed                                                | 3 in a row                                                                                                      |
 
 Sends record as they run. `dispatch_delivery` needs one line in the handler for
 your provider's events:
@@ -409,6 +443,6 @@ Mailgun, AWS SES managed, Twilio, Vonage, Pushwoosh, OneSignal, FCM
 managed, Knock). You CAN use it as one piece of your own application
 (including your own SaaS). Auto-converts to Apache 2.0 on 2030-05-30.
 
-## Dispatch 0.10 migration
+## Historical 0.10 migration (superseded)
 
 Use Reliability 0.2 for keyed provider failover. Keep scope, tenant and key stable and nonblank. Set `messagingFailover.idempotency.leaseMs` to a positive whole number covering the entire route (default 60000 ms). Custom stores must atomically fence expired tokens, record execution before sending and preserve uncertain outcomes. Reconcile indeterminate sends with the provider before taking further action. Update webhook adapters and migrate the shared inbox before restarting workers.

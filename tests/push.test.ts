@@ -12,6 +12,7 @@ describe("push lifecycle", () => {
     const store = memoryPushSubscriptionStore();
     let id = 0;
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: () => ({
         name: "test",
         send: async () => ({ at: 1, provider: "test" }),
@@ -84,6 +85,7 @@ describe("push lifecycle", () => {
     };
     let id = 0;
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: () => adapter,
       idGenerator: () => `sub-${++id}`,
       store,
@@ -116,6 +118,7 @@ describe("push lifecycle", () => {
     const store = memoryPushSubscriptionStore();
     const seen: unknown[] = [];
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: (subscription) => {
         seen.push(subscription);
         return {
@@ -161,6 +164,7 @@ describe("push lifecycle", () => {
     const store = memoryPushSubscriptionStore();
     const claims = memoryPushFanoutClaimStore();
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: () => ({
         name: "fcm",
         send: async () => {
@@ -195,6 +199,7 @@ describe("push lifecycle", () => {
     const store = memoryPushSubscriptionStore();
     let attempts = 0;
     const lifecycle = createPushLifecycle({
+      synthetic: true,
       adapterFor: (subscription) => {
         expect(subscription.tenant).toBe("tenant-a");
         return {

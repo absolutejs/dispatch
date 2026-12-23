@@ -1,0 +1,271 @@
+import { createHash } from "node:crypto";
+import {
+  toolFingerprint,
+  createPostgresToolLedger,
+  TOOL_LEDGER_SCHEMA_SQL,
+  type ToolLedger,
+  type ToolApproval,
+} from "@absolutejs/reliability";
+import type {
+  DispatchResult,
+  MessagingAdapter,
+  DispatchChannel,
+  PushAdapter,
+  EmailAdapter,
+} from "./index";
+
+export const DISPATCH_SCHEMA_SQL = TOOL_LEDGER_SCHEMA_SQL;
+type Entry = { id: string; digest: string; provider: string };
+export type DispatchRecord = { fingerprint: string; businessKey: string } & (
+  | { kind: "roster"; entries: Entry[] }
+  | {
+      kind: "accepted";
+      attempt: number;
+      authorizationId: string;
+      receipt: DispatchResult;
+    }
+);
+type Context = {
+  tenant: string;
+  account: string;
+  cutover: string;
+  businessKey: string;
+  fingerprint: string;
+  request: unknown;
+};
+export type DispatchAttempt = Context & {
+  authorizationId: string;
+  provider: string;
+  attempt: number;
+  message: unknown;
+};
+export type DispatchProtection = {
+  tenant: string;
+  account: string;
+  cutover: string;
+  ledger: ToolLedger<DispatchRecord>;
+  approve(context: Context): Promise<ToolApproval & { fingerprint: string }>;
+  authorize(context: Context | DispatchAttempt): Promise<boolean>;
+  retriesDisabled(context: DispatchAttempt): Promise<boolean>;
+  verifyAcceptance(
+    context: DispatchAttempt,
+    receipt: DispatchResult,
+  ): Promise<boolean>;
+};
+export type DispatchMode =
+  | { synthetic: true; protection?: never }
+  | { synthetic?: false; protection: DispatchProtection };
+const valid = (s: unknown) => typeof s === "string" && s.trim().length > 0;
+function requireValid(v: unknown): asserts v {
+  if (!v) throw Error("Dispatch authorization or evidence invalid");
+}
+export function modeOf(options: DispatchMode) {
+  if (options.synthetic === true && !options.protection) return;
+  const p = options.protection;
+  requireValid(
+    p &&
+      !options.synthetic &&
+      p.ledger?.durable === true &&
+      valid(p.tenant) &&
+      valid(p.account) &&
+      valid(p.cutover) &&
+      [p.approve, p.authorize, p.retriesDisabled, p.verifyAcceptance].every(
+        (f) => typeof f === "function",
+      ),
+  );
+  return { ...p };
+}
+export function digest(input: unknown) {
+  return createHash("sha256")
+    .update(toolFingerprint("dispatch.v1", input))
+    .digest("hex");
+}
+type Review = Parameters<
+  ReturnType<typeof createPostgresToolLedger<DispatchRecord>>["resolve"]
+>[0];
+export function createPostgresDispatchLedger(
+  input: Parameters<typeof createPostgresToolLedger<DispatchRecord>>[0] & {
+    verifyReview: (review: Review) => Promise<boolean>;
+  },
+) {
+  const ledger = createPostgresToolLedger<DispatchRecord>({
+    ...input,
+    account: "dispatch.v1:" + digest(input.account),
+  });
+  return {
+    ...ledger,
+    resolve: async (inputReview: Review) => {
+      const r = structuredClone(inputReview);
+      requireValid((await input.verifyReview(structuredClone(r))) === true);
+      if (r.decision === "confirm")
+        requireValid(
+          r.result.businessKey === r.businessKey && valid(r.result.fingerprint),
+        );
+      await ledger.resolve(r);
+    },
+  };
+}
+const permits = new WeakMap<object, string>();
+/** Vendor adapters must consume the exact object synchronously before any I/O. */
+export function consumeDispatchPermit(message: object, provider: string) {
+  const allowed = permits.get(message);
+  permits.delete(message);
+  requireValid(valid(provider) && allowed === provider);
+}
+export async function claimed(
+  p: DispatchProtection,
+  tenant: unknown,
+  key: unknown,
+  request: unknown,
+  run: (ctx: Context, approval: ToolApproval) => Promise<DispatchRecord>,
+  recipient?: string,
+) {
+  requireValid(
+    tenant === p.tenant &&
+      valid(key) &&
+      String(key).startsWith(p.cutover + ":") &&
+      String(key).length > p.cutover.length + 1,
+  );
+  const businessKey = digest([p.tenant, p.account, key, recipient ?? null]);
+  const fingerprint = digest([p.cutover, request]);
+  const ctx = {
+    tenant: p.tenant,
+    account: p.account,
+    cutover: p.cutover,
+    request,
+    businessKey,
+    fingerprint,
+  };
+  requireValid((await p.authorize(structuredClone(ctx))) === true);
+  const approval = structuredClone(await p.approve(structuredClone(ctx)));
+  requireValid(
+    approval.tenant === tenant &&
+      approval.account === p.account &&
+      approval.businessKey === businessKey &&
+      approval.fingerprint === fingerprint &&
+      valid(approval.authorizationId) &&
+      Number.isSafeInteger(approval.expiresAt) &&
+      approval.expiresAt > Date.now(),
+  );
+  const value = await p.ledger
+    .execute(
+      {
+        approval: { ...approval, account: "dispatch.v1:" + digest(p.account) },
+        name: "dispatch.v1",
+        fingerprint,
+      },
+      () => run(ctx, approval),
+    )
+    .catch(() => {
+      throw Error("Dispatch conflict, busy or awaiting review");
+    });
+  requireValid(
+    value.businessKey === businessKey &&
+      value.fingerprint === fingerprint &&
+      (await p.authorize(structuredClone(ctx))) === true,
+  );
+  return structuredClone(value);
+}
+type Adapter = MessagingAdapter | EmailAdapter | PushAdapter;
+export async function submit(
+  p: DispatchProtection,
+  channel: DispatchChannel,
+  message: { tenant?: string; idempotencyKey?: string },
+  routes: Adapter[],
+  policy: (name: string) => Promise<void>,
+  device?: {
+    id: string;
+    parent: string;
+    current: () => Promise<boolean>;
+    delay: (attempt: number) => Promise<void>;
+  },
+) {
+  const providers = routes.map((r) => r.name);
+  const request = {
+    channel,
+    message,
+    providers,
+    ...(device ? { parent: device.parent, recipient: device.id } : {}),
+  };
+  const value = await claimed(
+    p,
+    message.tenant,
+    message.idempotencyKey,
+    request,
+    async (ctx, grant) => {
+      const attempts: { provider: string; outcome: "declined" | "accepted" }[] =
+        [];
+      for (const [index, adapter] of routes.entries()) {
+        const provider = providers[index]!;
+        const outgoing = { ...message, idempotencyKey: ctx.businessKey };
+        const attempt = {
+          ...ctx,
+          provider,
+          attempt: index + 1,
+          message: outgoing,
+          authorizationId: grant.authorizationId,
+        };
+        await policy(provider);
+        requireValid(
+          (await p.retriesDisabled(structuredClone(attempt))) === true &&
+            (await p.authorize(structuredClone(attempt))) === true,
+        );
+        if (device) requireValid(await device.current());
+        requireValid(
+          provider === adapter.name &&
+            valid(provider) &&
+            grant.expiresAt > Date.now(),
+        );
+        const payload = structuredClone(outgoing);
+        permits.set(payload, provider);
+        let result: DispatchResult;
+        try {
+          const sent = adapter.send(payload as never);
+          permits.delete(payload);
+          result = await sent;
+        } catch (error) {
+          permits.delete(payload);
+          if (
+            index + 1 === routes.length ||
+            (adapter as MessagingAdapter).isFailoverEligible?.(error) !== true
+          )
+            throw error;
+          attempts.push({ provider, outcome: "declined" });
+          if (device) await device.delay(index + 1);
+          continue;
+        }
+        const receipt = structuredClone(result);
+        requireValid(
+          receipt.provider === provider &&
+            Number.isFinite(receipt.at) &&
+            (await p.verifyAcceptance(
+              structuredClone(attempt),
+              structuredClone(receipt),
+            )) === true,
+        );
+        if (channel === "messaging" && routes.length > 1)
+          Object.assign(receipt, {
+            providerAttempts: [...attempts, { provider, outcome: "accepted" }],
+          });
+        return {
+          kind: "accepted",
+          businessKey: ctx.businessKey,
+          fingerprint: ctx.fingerprint,
+          authorizationId: grant.authorizationId,
+          attempt: index + 1,
+          receipt,
+        };
+      }
+      throw Error("Empty Dispatch route");
+    },
+    device?.id,
+  );
+  requireValid(
+    value.kind === "accepted" &&
+      Number.isSafeInteger(value.attempt) &&
+      valid(value.authorizationId) &&
+      value.receipt.provider === providers[value.attempt - 1] &&
+      Number.isFinite(value.receipt.at),
+  );
+  return value;
+}

@@ -5,10 +5,34 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"manual": true,
+						"instruction": "Stop writers, quarantine legacy keys and configure Dispatch protection with a reviewed cutover, protected results and single-attempt adapters. See README."
+					},
+					"summary": "Freeze approved messages and push recipients, fence uncertain attempts and require verified provider acceptance for live sends.",
+					"symbols": [
+						"createDispatcher",
+						"createPushLifecycle",
+						"DispatcherOptions",
+						"PushAdapter",
+						"PushFanoutResult",
+						"PushFanoutOutcome",
+						"CreatePushLifecycleOptions",
+						"inspectDispatchReadiness",
+						"manifest"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.11.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Adapters can say what a failure means: an error thrown with `dispatchFailure` set to a failure kind, or \"person\" for one person's address, number or device, is taken at its word instead of guessed from its text and status. A plain property, so adapters need nothing new and older versions ignore it.",
 					"symbols": [
-						
 						"DispatchFailureHint"
 					]
 				}

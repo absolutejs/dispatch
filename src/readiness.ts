@@ -33,6 +33,7 @@ export function inspectDispatchReadiness(input: {
     }
   }
   const totals = {
+    accepted: 0,
     delivered: 0,
     failed: 0,
     indeterminate: 0,
@@ -42,6 +43,7 @@ export function inspectDispatchReadiness(input: {
   let targeted = 0;
   for (const result of fanouts) {
     const sample = {
+      accepted: 0,
       delivered: 0,
       failed: 0,
       indeterminate: 0,

@@ -69,6 +69,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
   test("emits dispatch.email.send span with tenant + recipient count + provider", async () => {
     const { provider, spans } = makeCapturingTracerProvider();
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: memoryEmailAdapter(),
       tracerProvider: provider,
     });
@@ -99,6 +100,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: broken,
       onError: () => {
         // swallow
@@ -117,6 +119,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
   test("multi-channel calls emit channel-specific span names", async () => {
     const { provider, spans } = makeCapturingTracerProvider();
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: memoryEmailAdapter(),
       messaging: memoryMessagingAdapter(),
       tracerProvider: provider,
@@ -134,6 +137,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
   test("email arrays expose only a privacy-safe recipient count", async () => {
     const { provider, spans } = makeCapturingTracerProvider();
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: memoryEmailAdapter(),
       tracerProvider: provider,
     });
@@ -154,6 +158,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
       send: async () => ({ at: Date.now(), provider: "resend" }),
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: delegated,
       tracerProvider: provider,
     });
@@ -164,6 +169,7 @@ describe("dispatch 0.0.1 — OTel tracing", () => {
 
   test("without tracerProvider, dispatcher still works (noop)", async () => {
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: memoryEmailAdapter(),
     });
     const result = await dispatcher.email({

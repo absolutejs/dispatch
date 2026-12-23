@@ -34,6 +34,7 @@ function setup() {
     },
   };
   const config = {
+    synthetic: true as const,
     messaging: primary,
     messagingFailover: {
       backups: [{ adapter: backup }],

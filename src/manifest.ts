@@ -52,6 +52,12 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
     ),
   }),
   slots: {
+    protection: {
+      configPath: "protection",
+      contract: "dispatch/protection",
+      description:
+        "Trusted tenant grant, protected ledger and acceptance verifier",
+    },
     email: {
       configPath: "email",
       contract: "dispatch/email-adapter",
@@ -110,9 +116,11 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
       handler: async (input, dispatcher) => {
         const result = await dispatcher.email(input);
 
-        return `sent via ${result.provider}${result.id === undefined ? "" : ` (id ${result.id})`}`;
+        return `accepted via ${result.provider}${result.id === undefined ? "" : ` (id ${result.id})`}`;
       },
       input: Type.Object({
+        tenant: Type.String({ minLength: 1 }),
+        idempotencyKey: Type.String({ minLength: 1 }),
         subject: Type.String({ minLength: 1 }),
         text: Type.String({ minLength: 1 }),
         to: Type.String({ format: "email" }),
@@ -133,13 +141,17 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
         "Send a text message through the configured provider. `to` is an international-format phone number.",
       handler: async (input, dispatcher) => {
         const result = await dispatcher.messaging({
+          tenant: input.tenant,
+          idempotencyKey: input.idempotencyKey,
           content: { kind: "text", text: input.text },
           to: { address: input.to, transport: input.transport },
         });
 
-        return `sent via ${result.provider}${result.id === undefined ? "" : ` (id ${result.id})`}`;
+        return `accepted via ${result.provider}${result.id === undefined ? "" : ` (id ${result.id})`}`;
       },
       input: Type.Object({
+        tenant: Type.String({ minLength: 1 }),
+        idempotencyKey: Type.String({ minLength: 1 }),
         text: Type.String({ minLength: 1 }),
         to: Type.String({ pattern: "^\\+[0-9]{7,15}$" }),
         transport: Type.Union([Type.Literal("sms"), Type.Literal("mms")]),
@@ -150,7 +162,7 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
     {
       id: "default",
       server: {
-        code: "const dispatcher = createDispatcher({ email: ${slot.email}, messaging: ${slot.messaging}, push: ${slot.push}, ...${settings} });",
+        code: "const dispatcher = createDispatcher({ protection: ${slot.protection}, email: ${slot.email}, messaging: ${slot.messaging}, push: ${slot.push}, ...${settings} });",
         imports: [
           { from: "@absolutejs/dispatch", names: ["createDispatcher"] },
         ],

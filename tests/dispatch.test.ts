@@ -15,7 +15,7 @@ import {
 describe("createDispatcher — basic per-channel send", () => {
   test("email round-trips through the memory adapter", async () => {
     const adapter = memoryEmailAdapter();
-    const dispatcher = createDispatcher({ email: adapter });
+    const dispatcher = createDispatcher({ synthetic: true, email: adapter });
     const result = await dispatcher.email({
       idempotencyKey: "email:welcome:alice",
       subject: "hello",
@@ -33,7 +33,10 @@ describe("createDispatcher — basic per-channel send", () => {
 
   test("messaging round-trips through the memory adapter", async () => {
     const adapter = memoryMessagingAdapter();
-    const dispatcher = createDispatcher({ messaging: adapter });
+    const dispatcher = createDispatcher({
+      synthetic: true,
+      messaging: adapter,
+    });
     await dispatcher.messaging({
       content: { kind: "text", text: "pin: 482910" },
       to: { address: "+12025550100", transport: "sms" },
@@ -47,7 +50,7 @@ describe("createDispatcher — basic per-channel send", () => {
 
   test("push round-trips through the memory adapter", async () => {
     const adapter = memoryPushAdapter();
-    const dispatcher = createDispatcher({ push: adapter });
+    const dispatcher = createDispatcher({ synthetic: true, push: adapter });
     await dispatcher.push({
       body: "You have a new message",
       to: "device-token-abc",
@@ -57,7 +60,7 @@ describe("createDispatcher — basic per-channel send", () => {
   });
 
   test("calling an unconfigured channel throws DispatchUnsupportedError", async () => {
-    const dispatcher = createDispatcher({});
+    const dispatcher = createDispatcher({ synthetic: true });
     await expect(
       dispatcher.email({ subject: "s", text: "t", to: "a@b.c" }),
     ).rejects.toBeInstanceOf(DispatchUnsupportedError);
@@ -75,6 +78,7 @@ describe("createDispatcher — basic per-channel send", () => {
   test("defaultFrom is applied when message omits from", async () => {
     const adapter = memoryEmailAdapter();
     const dispatcher = createDispatcher({
+      synthetic: true,
       defaultFrom: { email: "no-reply@example.com" },
       email: adapter,
     });
@@ -89,6 +93,7 @@ describe("createDispatcher — basic per-channel send", () => {
   test("per-message from overrides defaultFrom", async () => {
     const adapter = memoryEmailAdapter();
     const dispatcher = createDispatcher({
+      synthetic: true,
       defaultFrom: { email: "no-reply@example.com" },
       email: adapter,
     });
@@ -106,6 +111,7 @@ describe("dispatch policies", () => {
   test("deny a send before the adapter is called", async () => {
     const adapter = memoryMessagingAdapter();
     const dispatcher = createDispatcher({
+      synthetic: true,
       policies: [
         {
           evaluate: ({ message }) =>
@@ -151,6 +157,7 @@ describe("error path — adapter throws", () => {
     };
     const errors: { error: unknown; channel: string }[] = [];
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: broken,
       onError: (error, channel) => {
         errors.push({ channel, error });
@@ -181,6 +188,7 @@ describe("audit integration", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       audit,
       email: memoryEmailAdapter(),
     });
@@ -214,6 +222,7 @@ describe("audit integration", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       audit,
       email: broken,
       onError: () => {
@@ -235,6 +244,7 @@ describe("audit integration", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       audit,
       email: memoryEmailAdapter(),
     });
@@ -246,6 +256,7 @@ describe("audit integration", () => {
   test("never exposes a raw push token to audit", async () => {
     const captured: Array<{ target?: string }> = [];
     const dispatcher = createDispatcher({
+      synthetic: true,
       audit: {
         append: async (event) => {
           captured.push(event);
@@ -271,6 +282,7 @@ describe("audit integration", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       audit: broken,
       email: memoryEmailAdapter(),
     });
@@ -286,6 +298,7 @@ describe("audit integration", () => {
 describe("metrics()", () => {
   test("aggregates across channels", async () => {
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: memoryEmailAdapter(),
       push: memoryPushAdapter(),
       messaging: memoryMessagingAdapter(),
@@ -313,6 +326,7 @@ describe("metrics()", () => {
       },
     };
     const dispatcher = createDispatcher({
+      synthetic: true,
       email: broken,
       onError: () => {
         // swallow
@@ -331,7 +345,7 @@ describe("metrics()", () => {
 describe("memory adapters", () => {
   test("memoryEmailAdapter drops oldest when over max", async () => {
     const adapter = memoryEmailAdapter({ max: 2 });
-    const dispatcher = createDispatcher({ email: adapter });
+    const dispatcher = createDispatcher({ synthetic: true, email: adapter });
     await dispatcher.email({ subject: "1", text: "", to: "a@b.c" });
     await dispatcher.email({ subject: "2", text: "", to: "a@b.c" });
     await dispatcher.email({ subject: "3", text: "", to: "a@b.c" });
@@ -341,7 +355,7 @@ describe("memory adapters", () => {
 
   test("clear() empties the buffer", async () => {
     const adapter = memoryEmailAdapter();
-    const dispatcher = createDispatcher({ email: adapter });
+    const dispatcher = createDispatcher({ synthetic: true, email: adapter });
     await dispatcher.email({ subject: "s", text: "", to: "a@b.c" });
     expect(adapter.inspect()).toHaveLength(1);
     adapter.clear();
@@ -353,7 +367,7 @@ describe("memory adapters", () => {
     const adapter = memoryEmailAdapter({
       idGenerator: () => `msg-${++counter}`,
     });
-    const dispatcher = createDispatcher({ email: adapter });
+    const dispatcher = createDispatcher({ synthetic: true, email: adapter });
     const a = await dispatcher.email({
       subject: "a",
       text: "",
@@ -376,6 +390,7 @@ describe("console adapters", () => {
     console.log = (msg: string) => captured.push(msg);
     try {
       const dispatcher = createDispatcher({
+        synthetic: true,
         email: consoleEmailAdapter(),
       });
       await dispatcher.email({
@@ -404,7 +419,11 @@ test("Audit 0.3 rejection is observable without resending a successful email", a
     ],
     onError: () => {},
   });
-  const dispatcher = createDispatcher({ audit, email: memoryEmailAdapter() });
+  const dispatcher = createDispatcher({
+    synthetic: true,
+    audit,
+    email: memoryEmailAdapter(),
+  });
   await dispatcher.email({ subject: "s", text: "ok", to: "a@example.com" });
   await expect(audit.flush()).rejects.toMatchObject({ reason: "drain" });
   expect(dispatcher.metrics().sent).toBe(1);
