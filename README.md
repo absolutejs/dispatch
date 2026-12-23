@@ -455,12 +455,15 @@ Twilio importer only with independent pending evidence. Reconcile older
 successful events and reject replay of pre-cutover traffic at authorization.
 Use a separate database role for these tables. Back up the codec keys.
 
-~~~ts
+```ts
 const managed = createPostgresDispatchInbox({
   scope: { provider, tenant, account, stream },
-  runner, codec, authorize, verifyReview,
-})
-~~~
+  runner,
+  codec,
+  authorize,
+  verifyReview,
+});
+```
 
 Supply an authenticated encryption codec that binds each object to the
 provided binding and retains older keys for reads. Set a trusted fixed scope
@@ -484,3 +487,13 @@ Apply DISPATCH_CAPTURE_SQL for createPostgresDispatchCapture(runner, codec).
 Keep this protected mapping for as long as provider lookup or recovery is
 possible. Use a distinct provider account scope. Persist the original grant
 and request for reviewed lookup. No response ID means no automated recovery.
+
+## Native push cutover in 0.12
+
+Stop old writers and isolate legacy receipts. Use a fresh cutover key namespace and one runtime copy of Dispatch 0.12. Apply DISPATCH_SCHEMA_SQL, DISPATCH_CAPTURE_SQL, PUSH_ACK_SCHEMA_SQL and the push-postgres 0.5 subscription schema. Keep historical subscriptions for inventory. Re-register each installation through a trusted endpoint after proving ownership and token binding. Pass the adapter's nativeRoute as route. Route strings are fcm:PROJECT or apns:TEAM:BUNDLE:production (or sandbox). Never assign a route to an old token by inference. Use separate lifecycle instances for separately authorized provider accounts.
+
+Configure protection.native.capture with createPostgresDispatchCapture(runner, codec) and native.verifyRegistration with a live host verifier for the exact input. Use protected result storage and retain each exact DispatchAttempt received by authorize in protected host storage before allowing dispatch. The adapter rechecks permission and the device revision after credential acquisition. A committed change cannot recall a request already on the wire. For explicitly approved FCM direct audiences, supply native.authorizeAudience. Fanout accepts device tokens only. Provider validation is separate from delivery.
+
+Keep retriesDisabled and verifyAcceptance enabled. In verifyAcceptance compare the receipt against the protected capture loaded for the exact attempt. An authenticated matching response means acceptance. No ID, ambiguous response or lost outcome means review. Never automatically resubmit. Use recoverNativePush(protection, attempt, store) for separately authorized reconciliation. It reads protected evidence and conditionally retires only that registration on definitive invalidation, without sending. Reconcile an interrupted outer ledger through audited review before closing the operation.
+
+For device delivery, pass the opaque absolutePushReceipt from notification data and a stable non-secret evidence reference to the function returned by createPostgresPushAcknowledgements({runner, protection, verifyDevice}). Resolve the original attempt from trusted storage. The host must independently authenticate the device and bind its evidence to the exact accepted attempt, tenant, route, registration revision and receipt. The reference alone is not authentication. The first verified acknowledgement is durable and duplicates return its time. Topic and condition sends cannot establish per-device delivery.

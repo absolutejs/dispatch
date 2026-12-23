@@ -1,3 +1,8 @@
+import {
+  installNativeGuard,
+  type NativePushPolicy,
+  type NativeRegistration,
+} from "./native";
 import { createHash } from "node:crypto";
 import {
   toolFingerprint,
@@ -19,7 +24,7 @@ type Entry = { id: string; digest: string; provider: string };
 export type DispatchRecord = { fingerprint: string; businessKey: string } & (
   | { kind: "roster"; entries: Entry[] }
   | {
-      kind: "accepted";
+      kind: "accepted" | "invalid";
       attempt: number;
       authorizationId: string;
       receipt: DispatchResult;
@@ -40,6 +45,7 @@ export type DispatchAttempt = Context & {
   message: unknown;
 };
 export type DispatchProtection = {
+  native?: NativePushPolicy;
   tenant: string;
   account: string;
   cutover: string;
@@ -177,12 +183,21 @@ export async function submit(
   device?: {
     id: string;
     parent: string;
+    registration?: NativeRegistration;
+    started: () => void;
     current: () => Promise<boolean>;
     delay: (attempt: number) => Promise<void>;
   },
 ) {
   const providers = routes.map((r) => r.name);
+  const native = channel === "push" && ["apns", "fcm"].includes(providers[0]!);
+  const route = (routes[0] as PushAdapter)?.nativeRoute;
+  if (native)
+    requireValid(valid(route) && p.native && (!device || device.registration));
   const request = {
+    ...(native
+      ? { route, ...(device ? { registration: device.registration } : {}) }
+      : {}),
     channel,
     message,
     providers,
@@ -218,15 +233,37 @@ export async function submit(
             grant.expiresAt > Date.now(),
         );
         const payload = structuredClone(outgoing);
-        permits.set(payload, attempt);
+        const guard = native
+          ? installNativeGuard(payload, p, attempt, async () => {
+              await policy(provider);
+              requireValid(
+                (await p.retriesDisabled(structuredClone(attempt))) === true,
+              );
+              if (device) requireValid(await device.current());
+              requireValid(
+                (await p.authorize(structuredClone(attempt))) === true &&
+                  grant.expiresAt > Date.now() &&
+                  adapter.name === provider &&
+                  (adapter as PushAdapter).nativeRoute === route,
+              );
+              device?.started();
+            })
+          : undefined;
+        if (!guard) {
+          permits.set(payload, attempt);
+          device?.started();
+        }
         let result: DispatchResult;
         try {
           const sent = adapter.send(payload as never);
           permits.delete(payload);
+          guard?.clear();
           result = await sent;
         } catch (error) {
           permits.delete(payload);
+          guard?.clear();
           if (
+            native ||
             index + 1 === routes.length ||
             (adapter as MessagingAdapter).isFailoverEligible?.(error) !== true
           )
@@ -236,6 +273,15 @@ export async function submit(
           continue;
         }
         const receipt = structuredClone(result);
+        if (guard?.verify(receipt) === "invalid")
+          return {
+            kind: "invalid",
+            businessKey: ctx.businessKey,
+            fingerprint: ctx.fingerprint,
+            authorizationId: grant.authorizationId,
+            attempt: index + 1,
+            receipt,
+          };
         requireValid(
           receipt.provider === provider &&
             Number.isFinite(receipt.at) &&
@@ -262,7 +308,8 @@ export async function submit(
     device?.id,
   );
   requireValid(
-    value.kind === "accepted" &&
+    (value.kind === "accepted" ||
+      (value.kind === "invalid" && native && !!device)) &&
       Number.isSafeInteger(value.attempt) &&
       valid(value.authorizationId) &&
       value.receipt.provider === providers[value.attempt - 1] &&

@@ -5,6 +5,37 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"manual": true,
+						"instruction": "Re-register native subscriptions with a verified route and supply native capture, verification and revision-checked retirement. Do not replay old grants."
+					},
+					"summary": "Bind native push receipts, retirement and device acknowledgements to verified registration revisions.",
+					"symbols": [
+						"PushSubscription",
+						"PushSubscriptionStore",
+						"RegisterPushSubscriptionInput",
+						"DispatchProtection",
+						"DispatchRecord",
+						"PushAdapter",
+						"consumeNativePushPermit",
+						"recoverNativePush",
+						"createPostgresPushAcknowledgements",
+						"PUSH_ACK_SCHEMA_SQL",
+						"NativePushEvidence",
+						"NativePushPolicy",
+						"NativeRegistration",
+						"NativePushResponse",
+						"NativePushPermit"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.12.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Add scoped protected inboxes, atomic event batches, reviewed recovery and exact provider response capture.",
 					"symbols": [

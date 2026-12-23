@@ -402,6 +402,7 @@ export type MessagingAdapter = {
 };
 
 export type PushAdapter = {
+  readonly nativeRoute?: string;
   isFailoverEligible?: (error: unknown) => boolean;
   send: (message: PushMessage) => Promise<DispatchResult>;
   readonly name: string;
@@ -982,3 +983,15 @@ export * from "./push";
 export { inspectDispatchReadiness } from "./readiness";
 export * from "./inbox";
 export * from "./transport";
+
+export {
+  consumeNativePushPermit,
+  recoverNativePush,
+  createPostgresPushAcknowledgements,
+  PUSH_ACK_SCHEMA_SQL,
+  type NativePushEvidence,
+  type NativePushPolicy,
+  type NativeRegistration,
+  type NativePushResponse,
+  type NativePushPermit,
+} from "./native";

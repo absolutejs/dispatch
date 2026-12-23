@@ -1,3 +1,4 @@
+import { type NativeRegistration } from "./native";
 import {
   modeOf,
   claimed,
@@ -35,12 +36,15 @@ type PushSubscriptionBase = {
   tenant: string;
   topics: ReadonlyArray<string>;
   updatedAt: number;
+  route?: string;
+  revision?: string;
   userId: string;
 };
 
 export type PushSubscription = PushSubscriptionBase & PushProviderCredential;
 
 type RegisterPushSubscriptionBase = {
+  route?: string;
   deviceId: string;
   id?: string;
   locale?: string;
@@ -86,6 +90,9 @@ export type PushSubscriptionQuery = {
 };
 
 export type PushSubscriptionStore = {
+  retire?: (
+    input: NativeRegistration & { tenant: string; key: string },
+  ) => Promise<"retired" | "superseded">;
   disable: (input: {
     id: string;
     reason: string;
@@ -272,6 +279,9 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     throw Error("Legacy fanout claims require offline migration");
   options = { ...options };
   const store: PushSubscriptionStore = {
+    ...(options.store.retire
+      ? { retire: options.store.retire.bind(options.store) }
+      : {}),
     disable: (input) =>
       watchDispatch("devices", "write", () => options.store.disable(input)),
     list: (query) =>
@@ -304,8 +314,20 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
   const register = async (
     input: RegisterPushSubscriptionInput,
   ): Promise<PushSubscription> => {
+    input = structuredClone(input);
+    if (protection && input.platform !== "webpush") {
+      if (
+        input.tenant !== protection.tenant ||
+        !input.route?.startsWith(input.platform + ":") ||
+        (await protection.native?.verifyRegistration(
+          structuredClone(input),
+        )) !== true
+      )
+        throw Error("Verified registration required");
+    }
     const now = clock();
     return store.upsert({
+      ...(input.route ? { route: input.route } : {}),
       createdAt: now,
       deviceId: nonEmpty("deviceId", input.deviceId),
       enabled: true,
@@ -340,6 +362,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
     const current = existing.find((item) => item.platform === input.platform);
     const subscription = await register({
       deviceId: installationId,
+      ...(input.route ? { route: input.route } : {}),
       ...(current ? { id: current.id } : {}),
       ...(input.locale ? { locale: input.locale } : {}),
       ...(input.platform === "webpush"
@@ -544,6 +567,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
       provider: string;
     }): Promise<PushFanoutOutcome> => {
       const subscriptionId = entry.id;
+      let attempts = 0;
       try {
         const lookup = async () =>
           (await list()).find(
@@ -553,6 +577,16 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
         if (!s) throw Error("Device changed");
         const adapter = await options.adapterFor(structuredClone(s));
         if (adapter.name !== entry.provider) throw Error("Route changed");
+        const native = s.platform !== "webpush";
+        if (
+          native &&
+          (!store.retire ||
+            !s.revision ||
+            !s.route ||
+            adapter.name !== s.platform ||
+            adapter.nativeRoute !== s.route)
+        )
+          throw Error("Native device needs verified registration");
         const result = await submit(
           protection!,
           "push",
@@ -562,10 +596,42 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
           {
             id: subscriptionId,
             parent: digest([roster!.fingerprint, entry]),
+            ...(native
+              ? {
+                  registration: {
+                    route: s.route!,
+                    revision: s.revision!,
+                    registeredAt: s.lastSeenAt,
+                    id: s.id,
+                  },
+                }
+              : {}),
+            started: () => {
+              attempts++;
+            },
             current: async () => !!(await lookup()),
             delay: retryDelay,
           },
         );
+        if (result.kind === "invalid") {
+          const status = await store.retire!({
+            route: s.route!,
+            revision: s.revision!,
+            registeredAt: s.lastSeenAt,
+            id: s.id,
+            tenant: s.tenant,
+            key: (result.receipt as import("./native").NativePushEvidence).push
+              .key,
+          });
+          if (status !== "retired" && status !== "superseded")
+            throw Error("Unknown retirement");
+          return {
+            attempts: result.attempt,
+            status: status === "retired" ? "retired" : "skipped",
+            provider: adapter.name,
+            subscriptionId,
+          };
+        }
         return {
           attempts: result.attempt,
           status: "accepted",
@@ -576,7 +642,7 @@ export const createPushLifecycle = (options: CreatePushLifecycleOptions) => {
           subscriptionId,
         };
       } catch {
-        return { attempts: 0, status: "indeterminate", subscriptionId };
+        return { attempts, status: "indeterminate", subscriptionId };
       }
     };
     const outcomes: PushFanoutOutcome[] = [];
@@ -626,8 +692,22 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
   const records = new Map<string, PushSubscription>();
   const key = (tenant: string, id: string) => `${tenant}\u0000${id}`;
   return {
+    retire: async (input) => {
+      const k = key(input.tenant, input.id),
+        old = records.get(k);
+      if (
+        !old ||
+        old.revision !== input.revision ||
+        old.route !== input.route ||
+        old.lastSeenAt !== input.registeredAt
+      )
+        return "superseded";
+      records.set(k, { ...old, enabled: false });
+      return "retired";
+    },
     disable: async ({ id, tenant }) => {
       const existing = records.get(key(tenant, id));
+      if (existing?.route) throw Error("Conditional retirement required");
       if (existing)
         records.set(key(tenant, id), {
           ...existing,
@@ -650,6 +730,7 @@ export const memoryPushSubscriptionStore = (): PushSubscriptionStore & {
       records.delete(key(tenant, id));
     },
     upsert: async (subscription) => {
+      subscription = { ...subscription, revision: crypto.randomUUID() };
       const duplicate = [...records.values()].find(
         (item) =>
           item.tenant === subscription.tenant &&

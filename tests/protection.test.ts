@@ -4,6 +4,7 @@ import {
   createDispatcher,
   createPushLifecycle,
   memoryPushSubscriptionStore,
+  consumeNativePushPermit,
   consumeDispatchPermit,
   createPostgresDispatchLedger,
   DISPATCH_SCHEMA_SQL,
@@ -100,16 +101,30 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         verifyAcceptance: async (a) => evidence && a.provider === "offline",
       };
       const store = memoryPushSubscriptionStore();
+      protection.native = {
+        verifyRegistration: async () => true,
+        capture: {
+          save: async () => {},
+          load: async () => {
+            throw Error();
+          },
+        },
+      };
       const push = createPushLifecycle({
         protection,
         store,
         adapterFor: () => ({
-          name: "offline",
+          name: "apns",
+          nativeRoute: "apns:test",
           send: async (m) => {
-            consumeDispatchPermit(m, "offline");
-            expect(() => consumeDispatchPermit(m, "offline")).toThrow();
-            attempts++;
-            throw Object.assign(Error("private"), { status: 408 });
+            const permit = consumeNativePushPermit(m, "apns", "apns:test");
+            expect(() =>
+              consumeNativePushPermit(m, "apns", "apns:test"),
+            ).toThrow();
+            return permit.dispatch(async () => {
+              attempts++;
+              throw Object.assign(Error("private"), { status: 408 });
+            });
           },
         }),
       });
@@ -117,6 +132,7 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         ...target,
         deviceId: "1",
         platform: "apns",
+        route: "apns:test",
         token: "original",
       });
       const send = (body = "test") =>
@@ -126,6 +142,7 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         ...target,
         deviceId: "2",
         platform: "apns",
+        route: "apns:test",
         token: "new",
       });
       expect((await send()).targeted).toBe(1);
@@ -136,6 +153,7 @@ test.skipIf(!process.env.DISPATCH_TEST_DATABASE_URL)(
         id: first.id,
         deviceId: "1",
         platform: "apns",
+        route: "apns:test",
         token: "replacement",
       });
       expect((await send()).indeterminate).toBe(1);
