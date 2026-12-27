@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/dispatch",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "description": "Provider-agnostic outbound dispatcher for email, carrier and rich messaging, and push notifications in the AbsoluteJS ecosystem.",
   "repository": {
     "type": "git",
@@ -29,7 +29,7 @@
     "absolutejs"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun build src/index.ts src/manifest.ts src/health.ts --outdir dist --sourcemap --target=bun --external @absolutejs/telemetry --external @absolutejs/audit && tsc --project tsconfig.build.json && absolute-manifest emit",
+    "build": "rm -rf dist && bun build src/index.ts src/manifest.ts src/health.ts src/app.ts --outdir dist --sourcemap --target=bun --external @absolutejs/telemetry --external @absolutejs/audit && tsc --project tsconfig.build.json && absolute-manifest emit",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write \"./**/*.{ts,json,md}\"",
@@ -44,7 +44,7 @@
     "typebox": "^1.4.8"
   },
   "peerDependencies": {
-    "@absolutejs/audit": ">=0.0.1 <0.4.0",
+    "@absolutejs/audit": ">=0.0.1 <0.5.0",
     "@absolutejs/health": ">=0.6.0 <0.8.0"
   },
   "peerDependenciesMeta": {
@@ -56,7 +56,7 @@
     }
   },
   "devDependencies": {
-    "@absolutejs/audit": "0.3.0",
+    "@absolutejs/audit": "0.4.1",
     "@absolutejs/changelog": "^0.9.1",
     "@absolutejs/health": "0.7.0",
     "@types/bun": "1.3.14",
@@ -68,6 +68,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js",
+      "default": "./dist/app.js"
     },
     "./health": {
       "types": "./dist/health.d.ts",

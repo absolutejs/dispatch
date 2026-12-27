@@ -11,7 +11,7 @@
         "typebox": "^1.4.8",
       },
       "devDependencies": {
-        "@absolutejs/audit": "0.3.0",
+        "@absolutejs/audit": "0.4.1",
         "@absolutejs/changelog": "^0.9.1",
         "@absolutejs/health": "0.7.0",
         "@types/bun": "1.3.14",
@@ -19,7 +19,7 @@
         "typescript": "5.8.3",
       },
       "peerDependencies": {
-        "@absolutejs/audit": ">=0.0.1 <0.4.0",
+        "@absolutejs/audit": ">=0.0.1 <0.5.0",
         "@absolutejs/health": ">=0.6.0 <0.8.0",
       },
       "optionalPeers": [
@@ -29,7 +29,7 @@
     },
   },
   "packages": {
-    "@absolutejs/audit": ["@absolutejs/audit@0.3.0", "", { "dependencies": { "@absolutejs/handoff": "^0.1.2", "@absolutejs/manifest": "^0.10.0", "@absolutejs/reliability": "0.2.1", "typebox": "^1.4.8" } }, "sha512-rNaeToMvDDfNqr63xvuDGLDFIoY5cvH0dUveHQDXEhpvmdFGuXvoPXViVlnmNXKaALixPwedwnV5K6UNit/7gA=="],
+    "@absolutejs/audit": ["@absolutejs/audit@0.4.1", "", { "dependencies": { "@absolutejs/handoff": "^0.1.2", "@absolutejs/manifest": "^0.10.0", "@absolutejs/reliability": "0.2.1", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-4aeIPnEqbsPL+4FPQh0O/G9QyCf8vxiubKIQoPbxlNYpex0HzDOqemIEAYmoRsuM4szCC6a5I5oOSNrcU7p7XQ=="],
 
     "@absolutejs/changelog": ["@absolutejs/changelog@0.9.1", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-IwTgqv/kf8jIdOQnQJaBvdo0a+fBy8jxdKf5dVXwXcEKxtIO7DH5Nssg1hR0alOBksw4vxn8WlLTa4qpvg7UaA=="],
 

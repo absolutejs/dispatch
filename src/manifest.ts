@@ -1,4 +1,8 @@
-import { defineManifest, toolFactory } from "@absolutejs/manifest";
+import {
+  defineImplementation,
+  defineManifest,
+  toolFactory,
+} from "@absolutejs/manifest";
 import { Type } from "typebox";
 import type { Dispatcher, DispatcherOptions } from "./index";
 
@@ -19,6 +23,34 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
     name: "@absolutejs/dispatch",
     tagline: "Send email, texts, and push notifications from your site.",
   },
+  implements: [
+    defineImplementation<never>()({
+      contract: "dispatch/protection",
+      factory: "createAppProtection",
+      from: "@absolutejs/dispatch/app",
+      requires: {
+        env: [
+          {
+            description:
+              "Postgres connection string (what was sent is recorded here)",
+            example: "postgres://user:pass@host/db",
+            key: "DATABASE_URL",
+            secret: true,
+          },
+        ],
+        services: [
+          { description: "Records every send durably", id: "postgres" },
+        ],
+      },
+      title: "Your app's database",
+      wiring: {
+        code: 'createAppProtection({ connectionString: ${env.DATABASE_URL} ?? "" })',
+        imports: [
+          { from: "@absolutejs/dispatch/app", names: ["createAppProtection"] },
+        ],
+      },
+    }),
+  ],
   settings: Type.Object({
     defaultFrom: Type.Optional(
       Type.Object(
@@ -55,8 +87,8 @@ export const manifest = defineManifest<DispatcherOptions, Dispatcher>()({
     protection: {
       configPath: "protection",
       contract: "dispatch/protection",
-      description:
-        "Trusted tenant grant, protected ledger and acceptance verifier",
+      description: "Records what went out, so nothing is sent twice",
+      required: true,
     },
     email: {
       configPath: "email",
