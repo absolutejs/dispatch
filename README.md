@@ -86,6 +86,53 @@ await dispatcher.email({
 });
 ```
 
+## Sending from your own app
+
+For an app that sends its own email and texts through its own provider account,
+`createAppProtection` supplies everything `protection` asks for. It records each
+send in the app's PostgreSQL and creates its tables on first use.
+
+```ts
+import { createDispatcher } from "@absolutejs/dispatch";
+import { createAppProtection } from "@absolutejs/dispatch/app";
+import { createResendAdapter } from "@absolutejs/dispatch-resend";
+import { Resend } from "resend";
+
+const protection = createAppProtection({
+  connectionString: process.env.DATABASE_URL ?? "",
+});
+const dispatcher = createDispatcher({
+  protection,
+  email: createResendAdapter({ client: new Resend(process.env.RESEND_KEY) }),
+  defaultFrom: { email: "hello@acme.io" },
+});
+
+await dispatcher.email({
+  tenant: "app",
+  idempotencyKey: `v1:welcome:${user.id}`,
+  to: user.email,
+  subject: "Welcome to Acme",
+  text: "Hi Alice",
+});
+```
+
+- `tenant` is always `"app"`. The key starts with `v1:` and names the event, so
+  asking twice sends once, from any server and after a restart. Other text under
+  a used key is refused.
+- If the provider refuses, the same send can be tried again.
+- If it never answers, the message may have arrived. Resend is asked again under
+  the same key for 20 hours, which cannot send twice. Any other provider's send
+  waits: `protection.held()` lists them, and `protection.release(id, review)`
+  lets one go out again after you looked it up at the provider.
+- `mayReceive` is asked right before each send. Use it for anything a person can
+  opt out of.
+- Postmark, Resend, Telnyx and Twilio work as they are. Name another one in
+  `providers` only if its client makes a single request per send.
+- The record holds no recipient and no text.
+
+Push, and hosts that send for several customers, need a `DispatchProtection` of
+their own, as described above.
+
 ## API
 
 ### `createDispatcher(options)`

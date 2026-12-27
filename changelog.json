@@ -6,6 +6,23 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Accepts @absolutejs/audit 0.4"
+				},
+				{
+					"kind": "added",
+					"summary": "createAppProtection (@absolutejs/dispatch/app) records an app's own email and texts in its PostgreSQL, so each goes out once",
+					"symbols": [
+						"createAppProtection"
+					]
+				}
+			],
+			"date": "2026-12-27",
+			"version": "0.14.3"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "A failed protected send keeps the provider's error as its cause, and the health check reads it, so one person's bad address no longer counts as the provider failing; a message the ledger is keeping back no longer counts either"
 				}
 			],
