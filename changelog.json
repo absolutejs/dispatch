@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "A failed protected send keeps the provider's error as its cause, and the health check reads it, so one person's bad address no longer counts as the provider failing; a message the ledger is keeping back no longer counts either"
+				}
+			],
+			"date": "2026-12-27",
+			"version": "0.14.2"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Add exact read-only email receipt lookup to PostgreSQL ledgers without starting delivery.",
 					"symbols": [
@@ -21,8 +31,8 @@
 				{
 					"kind": "breaking",
 					"migration": {
-						"manual": true,
-						"instruction": "Quarantine old work, bind verified recipient revisions before enqueue and configure preferences, recordStop and final permit checks."
+						"instruction": "Quarantine old work, bind verified recipient revisions before enqueue and configure preferences, recordStop and final permit checks.",
+						"manual": true
 					},
 					"summary": "Enforce recipient approvals and terminal suppression across routes and fanout.",
 					"symbols": [
@@ -44,8 +54,8 @@
 				{
 					"kind": "breaking",
 					"migration": {
-						"manual": true,
-						"instruction": "Re-register legacy devices after reviewed removal. Verify registrations and removals and pass expectedRevision for changes. Use protected Web Push fanout."
+						"instruction": "Re-register legacy devices after reviewed removal. Verify registrations and removals and pass expectedRevision for changes. Use protected Web Push fanout.",
+						"manual": true
 					},
 					"summary": "Protect Web Push submissions and require revision-checked installation ownership.",
 					"symbols": [
@@ -66,8 +76,8 @@
 				{
 					"kind": "breaking",
 					"migration": {
-						"manual": true,
-						"instruction": "Re-register native subscriptions with a verified route and supply native capture, verification and revision-checked retirement. Do not replay old grants."
+						"instruction": "Re-register native subscriptions with a verified route and supply native capture, verification and revision-checked retirement. Do not replay old grants.",
+						"manual": true
 					},
 					"summary": "Bind native push receipts, retirement and device acknowledgements to verified registration revisions.",
 					"symbols": [
@@ -112,8 +122,8 @@
 				{
 					"kind": "breaking",
 					"migration": {
-						"manual": true,
-						"instruction": "Stop writers, quarantine legacy keys and configure Dispatch protection with a reviewed cutover, protected results and single-attempt adapters. See README."
+						"instruction": "Stop writers, quarantine legacy keys and configure Dispatch protection with a reviewed cutover, protected results and single-attempt adapters. See README.",
+						"manual": true
 					},
 					"summary": "Freeze approved messages and push recipients, fence uncertain attempts and require verified provider acceptance for live sends.",
 					"symbols": [

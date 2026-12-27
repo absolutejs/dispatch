@@ -142,6 +142,9 @@ const SENDER =
   /Twilio error (?:21606|21659|21660|21703|30034)\b|ErrorCode (?:400|412)\b|(?:domain|sender|from address|identity)\b[^.]{0,40}\b(?:not verified|isn't verified|unverified|not (?:been )?approved|pending approval)|only send testing emails|no `?from`? address|MessageRejected/iu;
 const BUSY = /rate.?limit|too many requests|TooManyRequests|QUOTA_EXCEEDED/iu;
 
+const KEPT_BACK = /^Tool busy or awaiting review$/u;
+const PROTECTED = /^Dispatch conflict, busy or awaiting review$/u;
+
 const FAILURE_KINDS: ReadonlySet<string> = new Set<DispatchFailureKind>([
   "credentials",
   "allowance",
@@ -169,6 +172,14 @@ export type DispatchFailureHint = DispatchFailureKind | "person";
 export const dispatchFailureKind = (
   error: unknown,
 ): DispatchFailureKind | null => {
+  const message = read(error, "message");
+  // The ledger is keeping this message back (in flight, or waiting for a
+  // review). The provider wasn't asked, so it didn't fail.
+  if (typeof message === "string" && KEPT_BACK.test(message)) return null;
+  // A protected send wraps what went wrong.
+  const cause = read(error, "cause");
+  if (typeof message === "string" && PROTECTED.test(message) && cause)
+    return dispatchFailureKind(cause);
   const hint = read(error, "dispatchFailure");
   if (hint === "person") return null;
   if (isFailureKind(hint)) return hint;

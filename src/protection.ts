@@ -180,8 +180,10 @@ export async function claimed(
       },
       () => run(ctx, approval),
     )
-    .catch(() => {
-      throw Error("Dispatch conflict, busy or awaiting review");
+    .catch((cause: unknown) => {
+      // The reason stays with the error: the host tells one person's bad
+      // address from an outage by it.
+      throw Error("Dispatch conflict, busy or awaiting review", { cause });
     });
   requireValid(
     value.businessKey === businessKey &&
