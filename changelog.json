@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Check protected delivery, push lifecycle operations, memory retention and PostgreSQL inbox reviews in Doctor.",
+					"symbols": [
+						"createDispatcher"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.14.6"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Validate memory adapter retention before sending so negative limits cannot stall delivery and nonfinite limits cannot bypass trimming.",
 					"symbols": [
