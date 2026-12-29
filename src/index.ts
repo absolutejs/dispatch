@@ -805,6 +805,12 @@ export const createDispatcher = (options: DispatcherOptions): Dispatcher => {
 // Bundled adapters
 // -----------------------------------------------------------------------------
 
+const retentionLimit = (max = 1000) => {
+  if (!Number.isSafeInteger(max) || max < 0)
+    throw new RangeError("Memory adapter max must be a nonnegative safe integer");
+  return max;
+};
+
 export type MemoryEmailAdapterOptions = {
   max?: number;
   /** Override the result's `id`. Default: a UUID. */
@@ -826,7 +832,7 @@ export type MemoryEmailAdapter = EmailAdapter & {
 export const memoryEmailAdapter = (
   options: MemoryEmailAdapterOptions = {},
 ): MemoryEmailAdapter => {
-  const max = options.max ?? 1000;
+  const max = retentionLimit(options.max);
   const sent: Array<EmailMessage & { id: string; at: number }> = [];
   return {
     clear: () => {
@@ -852,7 +858,7 @@ export type MemoryMessagingAdapter = MessagingAdapter & {
 export const memoryMessagingAdapter = (
   options: { max?: number } = {},
 ): MemoryMessagingAdapter => {
-  const max = options.max ?? 1000;
+  const max = retentionLimit(options.max);
   const sent: Array<MessagingMessage & { id: string; at: number }> = [];
   return {
     clear: () => {
@@ -895,7 +901,7 @@ export type MemoryPushAdapter = PushAdapter & {
 export const memoryPushAdapter = (
   options: { max?: number } = {},
 ): MemoryPushAdapter => {
-  const max = options.max ?? 1000;
+  const max = retentionLimit(options.max);
   const sent: Array<PushMessage & { id: string; at: number }> = [];
   return {
     clear: () => {

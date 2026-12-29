@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Validate memory adapter retention before sending so negative limits cannot stall delivery and nonfinite limits cannot bypass trimming.",
+					"symbols": [
+						"memoryEmailAdapter"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.14.5"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Ship offline dispatch diagnostics through the ./diagnostics export for Doctor 0.147.0 and later."
 				}
